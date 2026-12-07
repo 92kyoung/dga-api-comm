@@ -41,7 +41,7 @@
 ## 기본 사용법
 
 ```ts
-import { AppLogger } from '../utils/logger';
+import { AppLogger } from '../comm/logger';
 
 @Injectable()
 export class TransactionService {

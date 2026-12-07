@@ -10,7 +10,7 @@ import {
   initLogger,
   loadLoggerConfig,
   NestLoggerAdapter,
-} from '../src/utils/logger';
+} from '../src/comm/logger';
 
 describe('Logger (e2e)', () => {
   let app: INestApplication;

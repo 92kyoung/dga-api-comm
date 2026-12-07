@@ -15,7 +15,7 @@ import {
   parseTraceparent,
   TRACEPARENT_HEADER,
   TraceContext,
-} from '../../utils/logger';
+} from '../../comm/logger';
 import { DemoLoggerService, type SignRequest } from './demo-logger.service';
 
 @Controller()

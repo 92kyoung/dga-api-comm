@@ -15,7 +15,7 @@ import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
 import { NestInstrumentation } from '@opentelemetry/instrumentation-nestjs-core';
 import { NodeSDK, type NodeSDKConfiguration } from '@opentelemetry/sdk-node';
 // index.ts 가 아닌 파일을 직접 import: index 는 http 관련 모듈을 로드하므로 계측 전에 불러오면 안 된다.
-import { resolveServiceName } from './utils/logger/logger.config';
+import { resolveServiceName } from './logger.config';
 
 type SpanProcessor = NonNullable<
   NodeSDKConfiguration['spanProcessors']

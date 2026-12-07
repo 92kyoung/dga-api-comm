@@ -1,4 +1,4 @@
-import './tracing'; // 반드시 첫 줄 (OpenTelemetry 계측)
+import './comm/logger/tracing'; // 반드시 첫 줄 (OpenTelemetry 계측)
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import {
@@ -7,7 +7,7 @@ import {
   getLoggerConfig,
   initLogger,
   NestLoggerAdapter,
-} from './utils/logger';
+} from './comm/logger';
 
 const logger = new AppLogger('Bootstrap');
 

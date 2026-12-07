@@ -87,7 +87,7 @@
 감사 로그를 DB 에 저장하는 등 로그 외 경로에서도 같은 정책이 필요하면 `maskData` / `maskText` 를 직접 사용할 수 있습니다.
 
 ```ts
-import { maskData } from '../utils/logger';
+import { maskData } from '../comm/logger';
 
 await this.auditRepo.insert({ action, payload: maskData(payload) });
 ```

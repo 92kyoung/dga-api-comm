@@ -5,8 +5,7 @@ NestJS 11 / Express 기반 서비스에 공통 로거를 적용하는 절차입�
 ## 1. 파일 복사
 
 ```
-src/utils/logger/   → 대상 서비스 src/utils/logger/   (폴더 통째로)
-src/tracing.ts      → 대상 서비스 src/tracing.ts      (logger 폴더 밖, main.ts 옆)
+src/comm/logger/   → 대상 서비스 src/comm/logger/   (폴더 통째로, observability/ 는 제외)
 ```
 
 - `*.spec.ts` 는 선택입니다. 함께 복사하면 `pnpm add -D winston-transport` 가 필요합니다.
@@ -43,7 +42,7 @@ pnpm add winston winston-daily-rotate-file axios \
 ## 3. main.ts
 
 ```ts
-import './tracing'; // 반드시 첫 줄
+import './comm/logger/tracing'; // 반드시 첫 줄
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import {
@@ -51,7 +50,7 @@ import {
   closeLogger,
   initLogger,
   NestLoggerAdapter,
-} from './utils/logger';
+} from './comm/logger';
 
 const logger = new AppLogger('Bootstrap');
 
@@ -78,7 +77,7 @@ bootstrap().catch((err) => {
 });
 ```
 
-`import './tracing'` 이 다른 import 보다 뒤에 있으면 `http` / `express` 모듈이 이미 로드된 상태라 OpenTelemetry 계측이 적용되지 않습니다.
+`import './comm/logger/tracing'` 이 다른 import 보다 뒤에 있으면 `http` / `express` 모듈이 이미 로드된 상태라 OpenTelemetry 계측이 적용되지 않습니다.
 
 ## 4. AppModule
 

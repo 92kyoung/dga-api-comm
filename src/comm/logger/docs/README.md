@@ -14,10 +14,11 @@
 ## 폴더 구조
 
 ```
-utils/logger/
+comm/logger/
 ├── index.ts                         # 외부 공개 API (여기서만 import)
 ├── logger.config.ts                 # 환경변수 → LoggerConfig
 ├── winston.config.ts                # Transport 구성 (Console / application / error)
+├── tracing.ts                       # OpenTelemetry 초기화 (main.ts 첫 줄에서 import)
 ├── app-logger.ts                    # AppLogger, NestLoggerAdapter, initLogger/closeLogger
 ├── logger.module.ts                 # 미들웨어 · 예외 필터 · TraceId 전파 일괄 등록
 ├── formats/
@@ -34,10 +35,11 @@ utils/logger/
 │   ├── http-log.util.ts             # http 필드 생성 (remote_ip, method, path, query, status_code, duration_ms)
 │   ├── all-exceptions.filter.ts     # HTTP 4xx/5xx → ERROR
 │   └── trace-propagation.service.ts # HttpService 호출 시 TraceId 헤더 자동 첨부
+├── observability/                   # 로컬 데모용 Grafana/Loki/Tempo (서비스 복사 대상 아님)
 └── docs/                            # 이 문서
 ```
 
-`src/tracing.ts`(OpenTelemetry 초기화)는 `main.ts` 첫 줄에서 import 해야 하므로 이 폴더 밖에 있습니다. 모듈을 복사할 때 함께 가져가세요.
+`tracing.ts`(OpenTelemetry 초기화)는 `index.ts` 로 export 하지 않습니다. http 계측 전에 로드돼야 하므로 `main.ts` 첫 줄에서 `import './comm/logger/tracing'` 으로 직접 import 합니다.
 
 ## 로그 처리 흐름
 
@@ -74,7 +76,7 @@ AppLogger.info(message, data)          Nest 내부 로그 (Logger, 프레임워�
 
 ## 공개 API
 
-`utils/logger` 내부 파일을 직접 import 하지 말고 `index.ts` 를 통해 사용합니다.
+`comm/logger` 내부 파일을 직접 import 하지 말고 `index.ts` 를 통해 사용합니다.
 
 | 이름                                   | 용도                                                            |
 | -------------------------------------- | --------------------------------------------------------------- |
@@ -92,11 +94,11 @@ AppLogger.info(message, data)          Nest 내부 로그 (Logger, 프레임워�
 
 > **로컬 데모 전용입니다. 통합/운영 환경에는 포함하지 않습니다.** 로거 모듈은 Loki·Tempo 에 의존하지 않으며, OTel 은 기본 비활성이라 Span 을 어디로도 보내지 않습니다.
 
-dga-api-comm 저장소의 [observability/](../../../../observability/) 로 Grafana + Loki(로그) + Tempo(흐름) 를 띄워 로그와 요청 흐름을 한 화면에서 확인합니다. (로컬 개발용)
+dga-api-comm 저장소의 [observability/](../observability/) 로 Grafana + Loki(로그) + Tempo(흐름) 를 띄워 로그와 요청 흐름을 한 화면에서 확인합니다. (로컬 개발용)
 
 ```bash
 # 1. 관측 환경 실행 (Grafana http://localhost:3001)
-docker compose -f observability/docker-compose.yml up -d
+docker compose -f src/comm/logger/observability/docker-compose.yml up -d
 
 # 2. 앱 실행 (Span 을 Tempo 로 전송)
 OTEL_ENABLED=true OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 pnpm start:dev
@@ -106,7 +108,7 @@ curl http://localhost:3000/demo/chain
 curl http://localhost:3000/demo/error
 
 # 종료
-docker compose -f observability/docker-compose.yml down
+docker compose -f src/comm/logger/observability/docker-compose.yml down
 ```
 
 | 보고 싶은 것          | Grafana 에서                                                                            |
@@ -126,4 +128,4 @@ docker compose -f observability/docker-compose.yml down
 - Transaction Log (DB 저장: `transaction`, `gas_bumping`)
 - Access Log (로그인, 인증 성공/실패 이력)
 - 로그 수집기·저장소 (Loki, Tempo, Grafana 등). 통합/운영 환경의 수집 방식은 인프라 정책을 따름. Loki 계열 사용 시 권장 사항만 [integration.md](./integration.md#로그-수집기-연동-참고) 에 정리
-- [observability/](../../../../observability/) 의 Grafana/Loki/Tempo 구성은 로컬 데모 전용
+- [observability/](../observability/) 의 Grafana/Loki/Tempo 구성은 로컬 데모 전용

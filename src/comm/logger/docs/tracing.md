@@ -123,7 +123,7 @@ await firstValueFrom(this.http.post(`${kmsUrl}/sign`, body)); // traceparent 자
 ### axios / fetch 직접 사용
 
 ```ts
-import { buildOutgoingTraceHeaders } from '../utils/logger';
+import { buildOutgoingTraceHeaders } from '../comm/logger';
 
 await fetch(url, {
   headers: {
@@ -149,7 +149,7 @@ await fetch(url, {
 
 ## OpenTelemetry
 
-`src/tracing.ts` 에서 초기화하며 **기본 비활성**입니다. 켜려면 `OTEL_ENABLED=true` 를 지정합니다.
+`tracing.ts` 에서 초기화하며 **기본 비활성**입니다. 켜려면 `OTEL_ENABLED=true` 를 지정합니다.
 
 trace_id / span_id 생성, 서비스 간 전파, 로그 기록은 **OTel 없이 로거 모듈이 수행**합니다. OTel 은 Span 을 OTel Collector 로 보내 Tempo/Jaeger 같은 트레이싱 화면에서 볼 환경이 있을 때만 켭니다. (현재 통합 환경에는 Collector 가 없으므로 끈 상태로 사용)
 

@@ -31,7 +31,9 @@
 | `duration_ms` | △    | 요청 처리 시간 (ms, 정수)       | `125`               |
 
 - `http` 는 `HttpLogger`(요청 완료), `ExceptionFilter`(4xx/5xx) 가 자동으로 채웁니다. 서비스 코드에서 직접 넣지 않습니다.
-- 하위 필드는 모두 선택입니다. 기본은 전부 기록하며, 서비스별로 `LOG_HTTP_EXCLUDE` 에 지정한 필드는 기록하지 않습니다. (예: `LOG_HTTP_EXCLUDE=remote_ip,query`, → [integration.md](./integration.md#5-환경변수))
+- 하위 필드는 모두 선택입니다. 기본은 전부 기록하며, 서비스별로 `LOG_HTTP_EXCLUDE` 에 지정한 필드는 기록하지 않습니다. (예: `LOG_HTTP_EXCLUDE=remote_ip,query` → [integration.md](./integration.md#5-환경변수))
+  - 전부 제외하면 `http` 필드 자체를 생략합니다.
+  - `status_code`, `duration_ms` 는 장애 분석·응답 시간 모니터링에 쓰이므로 제외하지 않는 것을 권장합니다. (로그 레벨은 이 필드와 무관하게 응답 상태 코드로 결정됩니다)
 - `query` 는 `data` 와 같은 마스킹 정책이 적용됩니다.
 - 프록시/LB 뒤에서는 `remote_ip` 가 프록시 IP 로 찍히지 않도록 `app.set('trust proxy', ...)` 를 설정합니다. (→ [integration.md](./integration.md))
 - **Request Body 전체는 기록하지 않습니다.** 필요한 업무 필드만 골라 `data` 에 기록하세요. (아래 규칙 2)

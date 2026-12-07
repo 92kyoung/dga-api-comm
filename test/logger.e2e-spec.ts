@@ -192,4 +192,58 @@ describe('Logger (e2e)', () => {
     ]);
     expect(entry?.data).toBeUndefined();
   });
+
+  it('LOG_HTTP_EXCLUDE 에 지정한 하위 필드는 http 필드에 기록하지 않는다', async () => {
+    initLogger(
+      loadLoggerConfig({
+        SERVICE_NAME: 'e2e-service',
+        NODE_ENV: 'test',
+        LOG_LEVEL: 'info',
+        LOG_DIR: logDir,
+        LOG_HTTP_EXCLUDE: 'remote_ip, QUERY',
+      }),
+    );
+    try {
+      const ok = await request(app.getHttpServer())
+        .get('/health?page=1')
+        .expect(200);
+      const failed = await request(app.getHttpServer())
+        .post('/demo/sign')
+        .send({})
+        .expect(400);
+
+      await new Promise((r) => setTimeout(r, 200));
+      const completed = readLog('application-').find(
+        (l) =>
+          l.trace_id === ok.headers['x-trace-id'] && l.context === 'HttpLogger',
+      );
+      expect(Object.keys(completed?.http ?? {})).toEqual([
+        'method',
+        'path',
+        'status_code',
+        'duration_ms',
+      ]);
+
+      // ExceptionFilter 경로도 같은 설정을 따른다
+      const error = readErrorLog().find(
+        (l) => l.trace_id === failed.headers['x-trace-id'],
+      );
+      expect(error?.http).toMatchObject({
+        method: 'POST',
+        path: '/demo/sign',
+        status_code: 400,
+      });
+      expect(error?.http).not.toHaveProperty('remote_ip');
+    } finally {
+      // 이후 테스트에 영향 없도록 제외 설정 원복
+      initLogger(
+        loadLoggerConfig({
+          SERVICE_NAME: 'e2e-service',
+          NODE_ENV: 'test',
+          LOG_LEVEL: 'info',
+          LOG_DIR: logDir,
+        }),
+      );
+    }
+  });
 });

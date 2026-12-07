@@ -102,7 +102,7 @@ function emit(entry: LogEntry): void {
     info.stack = entry.stack;
   }
   if (data && Object.keys(data).length > 0) info.data = data;
-  if (entry.http) info.http = entry.http;
+  if (entry.http && Object.keys(entry.http).length > 0) info.http = entry.http;
 
   logger.log(info as winston.LogEntry);
 }

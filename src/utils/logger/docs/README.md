@@ -86,6 +86,38 @@ AppLogger.info(message, data)          Nest 내부 로그 (Logger, 프레임워�
 | `buildOutgoingTraceHeaders`            | axios / fetch 직접 호출, 메시지 발행 시 `traceparent` 헤더 생성 |
 | `parseTraceparent`                     | 수신한 `traceparent` (메시지 헤더 등) 에서 traceId 추출         |
 | `maskData`, `maskText`, `getKeyPolicy` | 로그 외 용도(예: 감사 로그 저장 전)로 마스킹이 필요할 때        |
+| `resolveServiceName`                   | 서비스 이름 결정 (`SERVICE_NAME` → package.json `name`)         |
+
+## 로컬에서 로그·흐름 보기 (Grafana)
+
+dga-api-comm 저장소의 [observability/](../../../../observability/) 로 Grafana + Loki(로그) + Tempo(흐름) 를 띄워 로그와 요청 흐름을 한 화면에서 확인합니다. (로컬 개발용)
+
+```bash
+# 1. 관측 환경 실행 (Grafana http://localhost:3001)
+docker compose -f observability/docker-compose.yml up -d
+
+# 2. 앱 실행 (Span 을 Tempo 로 전송)
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 pnpm start:dev
+
+# 3. 요청 보내기
+curl http://localhost:3000/demo/chain
+curl http://localhost:3000/demo/error
+
+# 종료
+docker compose -f observability/docker-compose.yml down
+```
+
+| 보고 싶은 것          | Grafana 에서                                                                            |
+| --------------------- | --------------------------------------------------------------------------------------- |
+| 로그                  | Explore → Loki → Code → `{service_name="dga-api-comm"}` → Run query                     |
+| 특정 요청의 로그      | `{service_name="dga-api-comm"} \| trace_id="<응답 헤더 x-trace-id 값>"`                 |
+| 요청 흐름 (Span 트리) | Explore → Tempo → Search → Service Name `dga-api-comm`, 또는 로그 상세의 **Trace** 링크 |
+| 흐름 → 로그           | Tempo 의 Span 상세에서 **Logs for this span**                                           |
+
+- 로그는 `logs/application-*.log` 를 Alloy 가 읽어 Loki 로 보냅니다. 관측 환경을 띄운 **이후** 기록된 로그만 수집합니다.
+- Span 은 OTel 이 약 5초 단위로 묶어 보내므로 Tempo 에 조금 늦게 나타납니다.
+- `/health` 는 OTel 계측에서 제외되어 Tempo 에는 나오지 않습니다. (로그는 남음)
+- Explore 는 처음 열면 빈 화면입니다. 데이터소스와 쿼리를 고르고 시간 범위(예: Last 1 hour)를 맞춘 뒤 실행해야 결과가 나옵니다.
 
 ## 범위 밖
 

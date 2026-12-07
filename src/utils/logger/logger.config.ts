@@ -13,6 +13,45 @@ export interface LoggerConfig {
   level: LogLevel;
   /** 파일 로그 디렉터리. 컨테이너에서는 /app/logs */
   dir: string;
+  /** HTTP 로그의 `http` 필드에서 기록하지 않을 하위 필드. 비어 있으면 전부 기록 */
+  httpExclude?: readonly HttpLogField[];
+  /** LOG_HTTP_EXCLUDE 에 들어온 알 수 없는 필드명 (기동 시 warn 로그로 알림) */
+  httpExcludeUnknown?: readonly string[];
+}
+
+/** 로그 Schema `http` 의 하위 필드 (출력 순서 그대로) */
+export const HTTP_LOG_FIELDS = [
+  'remote_ip',
+  'method',
+  'path',
+  'query',
+  'status_code',
+  'duration_ms',
+] as const;
+export type HttpLogField = (typeof HTTP_LOG_FIELDS)[number];
+
+/**
+ * LOG_HTTP_EXCLUDE 파싱. 쉼표로 구분, 대소문자·공백 무시.
+ *   undefined / '' / '  '      → 제외 없음 (전부 기록)
+ *   'remote_ip, QUERY'         → ['remote_ip', 'query']
+ *   'remote_ip,foo'            → exclude ['remote_ip'], unknown ['foo']
+ */
+export function parseHttpExclude(raw: string | undefined): {
+  exclude: HttpLogField[];
+  unknown: string[];
+} {
+  const exclude = new Set<HttpLogField>();
+  const unknown: string[] = [];
+  for (const token of (raw ?? '').split(',')) {
+    const name = token.trim().toLowerCase();
+    if (!name) continue;
+    if ((HTTP_LOG_FIELDS as readonly string[]).includes(name)) {
+      exclude.add(name as HttpLogField);
+    } else {
+      unknown.push(token.trim());
+    }
+  }
+  return { exclude: [...exclude], unknown };
 }
 
 const UNKNOWN_SERVICE = 'unknown-service';
@@ -51,7 +90,8 @@ export function resolveServiceName(
  * - NODE_ENV     : production 이면 운영 환경
  * - LOG_LEVEL    : error | warn | info | debug (운영 기본 info, 그 외 기본 debug)
  * - LOG_DIR      : 파일 로그 경로 (기본 ./logs, Docker 이미지에서는 /app/logs)
-
+ * - LOG_HTTP_EXCLUDE : `http` 필드에서 뺄 하위 필드 (쉼표 구분, 예: remote_ip,query)
+ *                      미설정 또는 빈 값이면 전부 기록
  */
 export function loadLoggerConfig(
   env: NodeJS.ProcessEnv = process.env,
@@ -69,11 +109,17 @@ export function loadLoggerConfig(
     level = 'info';
   }
 
+  const httpExclude = parseHttpExclude(env.LOG_HTTP_EXCLUDE);
+
   return {
     service: resolveServiceName(env),
     nodeEnv,
     isProduction,
     level,
     dir: path.resolve(env.LOG_DIR ?? 'logs'),
+    httpExclude: httpExclude.exclude,
+    ...(httpExclude.unknown.length
+      ? { httpExcludeUnknown: httpExclude.unknown }
+      : {}),
   };
 }

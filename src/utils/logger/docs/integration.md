@@ -114,14 +114,15 @@ export class AppModule {}
 
 ## 5. 환경변수
 
-| 변수                          | 기본값                      | 설명                                                                                                              |
-| ----------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `SERVICE_NAME`                | package.json 의 `name`      | 서비스 이름. Console prefix, OTel serviceName, 로테이션 audit 파일명. 운영에서는 명시 권장 (예: `wallet-service`) |
-| `NODE_ENV`                    | `local`                     | `production` 이면 INFO 이상 강제                                                                                  |
-| `LOG_LEVEL`                   | 운영 `info` / 그 외 `debug` | `error` \| `warn` \| `info` \| `debug`                                                                            |
-| `LOG_DIR`                     | `./logs`                    | 파일 로그 경로. 컨테이너에서는 `/app/logs`                                                                        |
-| `OTEL_ENABLED`                | `false`                     | OpenTelemetry 사용. OTel Collector 가 있는 환경에서만 `true` (trace_id / span_id 기록에는 필요 없음)              |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | (없음)                      | 설정 시 Span 을 OTLP/HTTP 로 전송. 없으면 TraceId 생성/전파만 수행                                                |
+| 변수                          | 기본값                      | 설명                                                                                                                                                                                |
+| ----------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SERVICE_NAME`                | package.json 의 `name`      | 서비스 이름. Console prefix, OTel serviceName, 로테이션 audit 파일명. 운영에서는 명시 권장 (예: `wallet-service`)                                                                   |
+| `NODE_ENV`                    | `local`                     | `production` 이면 INFO 이상 강제                                                                                                                                                    |
+| `LOG_LEVEL`                   | 운영 `info` / 그 외 `debug` | `error` \| `warn` \| `info` \| `debug`                                                                                                                                              |
+| `LOG_DIR`                     | `./logs`                    | 파일 로그 경로. 컨테이너에서는 `/app/logs`                                                                                                                                          |
+| `LOG_HTTP_EXCLUDE`            | (없음 = 전부 기록)          | `http` 필드에서 뺄 하위 필드. 쉼표 구분 (`remote_ip`, `method`, `path`, `query`, `status_code`, `duration_ms`). 미설정·빈 값이면 전부 기록, 알 수 없는 이름은 무시하고 기동 시 warn |
+| `OTEL_ENABLED`                | `false`                     | OpenTelemetry 사용. OTel Collector 가 있는 환경에서만 `true` (trace_id / span_id 기록에는 필요 없음)                                                                                |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | (없음)                      | 설정 시 Span 을 OTLP/HTTP 로 전송. 없으면 TraceId 생성/전파만 수행                                                                                                                  |
 
 ## 6. 기존 로그 코드 전환
 

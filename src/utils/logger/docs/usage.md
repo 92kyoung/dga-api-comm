@@ -23,14 +23,15 @@
 
 | 필드          | 필수 | 설명                            | 예시                |
 | ------------- | ---- | ------------------------------- | ------------------- |
-| `remote_ip`   | O    | 요청을 보낸 클라이언트 IP       | `192.168.0.10`      |
-| `method`      | O    | HTTP Method                     | `POST`              |
-| `path`        | O    | 요청 URI 경로 (쿼리스트링 제외) | `/api/v1/transfers` |
+| `remote_ip`   | △    | 요청을 보낸 클라이언트 IP       | `192.168.0.10`      |
+| `method`      | △    | HTTP Method                     | `POST`              |
+| `path`        | △    | 요청 URI 경로 (쿼리스트링 제외) | `/api/v1/transfers` |
 | `query`       | △    | Query Parameter. 없으면 생략    | `{"page":"1"}`      |
-| `status_code` | O    | HTTP 응답 상태 코드             | `200`               |
-| `duration_ms` | O    | 요청 처리 시간 (ms, 정수)       | `125`               |
+| `status_code` | △    | HTTP 응답 상태 코드             | `200`               |
+| `duration_ms` | △    | 요청 처리 시간 (ms, 정수)       | `125`               |
 
 - `http` 는 `HttpLogger`(요청 완료), `ExceptionFilter`(4xx/5xx) 가 자동으로 채웁니다. 서비스 코드에서 직접 넣지 않습니다.
+- 하위 필드는 모두 선택입니다. 기본은 전부 기록하며, 서비스별로 `LOG_HTTP_EXCLUDE` 에 지정한 필드는 기록하지 않습니다. (예: `LOG_HTTP_EXCLUDE=remote_ip,query`, → [integration.md](./integration.md#5-환경변수))
 - `query` 는 `data` 와 같은 마스킹 정책이 적용됩니다.
 - 프록시/LB 뒤에서는 `remote_ip` 가 프록시 IP 로 찍히지 않도록 `app.set('trust proxy', ...)` 를 설정합니다. (→ [integration.md](./integration.md))
 - **Request Body 전체는 기록하지 않습니다.** 필요한 업무 필드만 골라 `data` 에 기록하세요. (아래 규칙 2)

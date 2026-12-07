@@ -25,6 +25,12 @@ export function initLogger(
   rootLogger?.close();
   loggerConfig = config;
   rootLogger = createWinstonLogger(config);
+  if (config.httpExcludeUnknown?.length) {
+    rootLogger.warn('Unknown LOG_HTTP_EXCLUDE fields ignored', {
+      context: 'LoggerConfig',
+      data: { unknown: config.httpExcludeUnknown },
+    });
+  }
   return rootLogger;
 }
 

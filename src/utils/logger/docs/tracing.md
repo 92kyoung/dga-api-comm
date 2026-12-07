@@ -30,7 +30,7 @@ HSM Service
 | 순위 | 출처                                   | 비고                                           |
 | ---- | -------------------------------------- | ---------------------------------------------- |
 | 1    | `traceparent` 헤더 (W3C Trace Context) | 형식이 맞지 않거나 traceId 가 전부 0 이면 무시 |
-| 2    | OpenTelemetry 활성 Span                | OTel 활성 시 (기본)                            |
+| 2    | OpenTelemetry 활성 Span                | `OTEL_ENABLED=true` 일 때만                    |
 | 3    | 신규 생성                              | 32자리 hex (W3C traceId 와 같은 형식)          |
 
 따라서 `trace_id` 는 항상 32자리 hex 이며, OTel 이 켜져 있으면 OTel trace ID 와 항상 같습니다.
@@ -46,12 +46,19 @@ HSM Service
 
 `TraceMiddleware` 는 요청마다 16자리 hex `span_id` 를 새로 발급합니다. 같은 요청 안의 로그는 같은 `span_id` 를 가지며, 하위 서비스를 호출할 때 `traceparent` 의 parent-id 로 전달됩니다.
 
-| 상황                               | `span_id`                                                              |
-| ---------------------------------- | ---------------------------------------------------------------------- |
-| OTel 활성 (기본)                   | 로그 시점의 활성 Span ID (HTTP 서버 Span, Express/Nest 핸들러 Span 등) |
-| OTel 비활성 (`OTEL_ENABLED=false`) | 요청(또는 `TraceContext.run` / `runWithNewTrace`) 단위로 발급한 값     |
+| 상황                | `span_id`                                                              |
+| ------------------- | ---------------------------------------------------------------------- |
+| 기본 (OTel 비활성)  | 요청(또는 `TraceContext.run` / `runWithNewTrace`) 단위로 발급한 값     |
+| `OTEL_ENABLED=true` | 로그 시점의 활성 Span ID (HTTP 서버 Span, Express/Nest 핸들러 Span 등) |
 
-OTel 이 활성화되어 있으면 같은 요청 안에서도 로그를 남긴 시점의 Span(미들웨어, 컨트롤러 핸들러 등)에 따라 `span_id` 가 달라집니다. 각 `span_id` 는 Tempo/Jaeger 의 Span 과 1:1 로 대응합니다. 요청 단위로 묶어 볼 때는 `trace_id` 를 사용합니다.
+기본 설정에서는 **서비스 하나가 요청 하나를 처리하는 동안 `span_id` 가 하나**입니다. 로그만으로 추적할 때 `trace_id` 는 서비스 간 흐름 전체를, `span_id` 는 그 흐름 안에서 어느 서비스의 처리 구간인지를 구분합니다.
+
+```
+trace_id 4bf9...  span_id a1a1...  Wallet  (이 요청의 Wallet 로그는 모두 a1a1)
+trace_id 4bf9...  span_id b2b2...  KMS     (KMS 로그는 모두 b2b2, traceparent 의 parent-id 는 a1a1)
+```
+
+OTel 을 켜면 같은 요청 안에서도 로그를 남긴 시점의 Span(미들웨어, 컨트롤러 핸들러 등)에 따라 `span_id` 가 달라집니다. 각 `span_id` 는 Tempo/Jaeger 의 Span 과 1:1 로 대응합니다. 요청 단위로 묶어 볼 때는 `trace_id` 를 사용합니다.
 
 ```ts
 TraceContext.getSpanId(); // 현재 작업의 spanId, 요청 밖이면 undefined
@@ -136,13 +143,15 @@ await fetch(url, {
 | ------------- | ------------------------------------ |
 | `traceparent` | `00-{traceId}-{현재 spanId}-{flags}` |
 
-- OTel 활성 (기본): 현재 OTel Span 의 값을 사용합니다. HttpService·axios 호출은 OTel HTTP instrumentation 이 호출 Span 으로 다시 덮어씁니다. `fetch` 는 계측되지 않으므로 `buildOutgoingTraceHeaders()` 의 값이 그대로 전달됩니다.
-- OTel 비활성: 요청 컨텍스트의 traceId / spanId 로 만듭니다.
+- 기본 (OTel 비활성): 요청 컨텍스트의 traceId / spanId 로 만듭니다. `HttpService` 호출에는 자동으로 붙고, axios·fetch 를 직접 쓰면 `buildOutgoingTraceHeaders()` 를 병합해야 합니다.
+- `OTEL_ENABLED=true`: 현재 OTel Span 의 값을 사용합니다. http 모듈을 쓰는 클라이언트(axios 등)는 OTel 이 자동으로 붙이고, `fetch` 는 계측되지 않으므로 `buildOutgoingTraceHeaders()` 를 병합해야 합니다.
 - `x-trace-id` 는 송신하지 않습니다. 클라이언트에게 돌려주는 **응답 헤더 전용**입니다.
 
 ## OpenTelemetry
 
-`src/tracing.ts` 에서 초기화하며 **기본 활성**입니다. 끄려면 `OTEL_ENABLED=false` 를 지정합니다.
+`src/tracing.ts` 에서 초기화하며 **기본 비활성**입니다. 켜려면 `OTEL_ENABLED=true` 를 지정합니다.
+
+trace_id / span_id 생성, 서비스 간 전파, 로그 기록은 **OTel 없이 로거 모듈이 수행**합니다. OTel 은 Span 을 OTel Collector 로 보내 Tempo/Jaeger 같은 트레이싱 화면에서 볼 환경이 있을 때만 켭니다. (현재 통합 환경에는 Collector 가 없으므로 끈 상태로 사용)
 
 | 항목        | 내용                                                                               |
 | ----------- | ---------------------------------------------------------------------------------- |
@@ -156,8 +165,8 @@ OTel 이 켜져 있으면 로그의 `trace_id` / `span_id` 와 OTel trace ID / s
 
 ### 동작 모드
 
-1. **OTel 켜고 미전송 (기본)**: 별도 설정 없음. Span 을 만들지만 내보내지 않으며, 외부 라이브러리 호출까지 traceparent 가 자동 전파됩니다.
-2. **Collector 연동**: `OTEL_EXPORTER_OTLP_ENDPOINT` 설정. 서비스 간 호출 관계와 구간별 처리 시간을 Tempo/Jaeger 에서 확인합니다.
-3. **OTel 끄기**: `OTEL_ENABLED=false`. `traceparent` 헤더 전파만으로 로그 상 TraceId 추적을 계속합니다.
+1. **OTel 끔 (기본)**: 별도 설정 없음. `traceparent` 헤더 전파와 로그 파일만으로 trace_id / span_id 추적. 로그는 수집기를 통해 Grafana 등에서 `trace_id` 로 조회합니다.
+2. **Collector 연동**: `OTEL_ENABLED=true` + `OTEL_EXPORTER_OTLP_ENDPOINT` 설정. 서비스 간 호출 관계와 구간별 처리 시간을 Tempo/Jaeger 에서 확인합니다.
+3. **OTel 켜고 미전송**: `OTEL_ENABLED=true` 만 설정. Span 을 만들지만 내보내지 않습니다. 외부 라이브러리 호출까지 traceparent 를 자동 전파하려는 경우에만 의미가 있습니다.
 
 모든 서비스가 같은 W3C 헤더를 쓰므로, 일부 서비스만 OTel 을 켜도 TraceId 는 끊기지 않습니다.

@@ -17,7 +17,7 @@
 ¹ HTTP 요청, `TraceContext.run` / `runWithNewTrace` 안에서 남긴 로그에는 항상 포함됩니다. 서비스 기동 로그처럼 어떤 흐름에도 속하지 않는 로그에는 없습니다. (→ [tracing.md](./tracing.md))
 ² ERROR 레벨에서 예외 객체를 넘긴 경우에만 포함됩니다. HTTP 4xx 는 stack 을 남기지 않습니다.
 
-필드 순서는 위 표 순서로 고정되며, 값이 없는 선택 필드는 출력되지 않습니다. 서비스 구분은 로그 필드가 아니라 수집 단계의 label(컨테이너/Job 이름)로 합니다. (→ [integration.md](./integration.md#loki-수집))
+필드 순서는 위 표 순서로 고정되며, 값이 없는 선택 필드는 출력되지 않습니다. 서비스 구분은 로그 필드가 아니라 수집 단계의 label(컨테이너/Job 이름)로 합니다. (→ [integration.md](./integration.md#로그-수집기-연동-참고))
 
 ### http
 

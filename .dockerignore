@@ -3,3 +3,5 @@ dist
 logs
 coverage
 .env
+# 로컬 데모 전용 (Grafana/Loki/Tempo). 이미지·통합 환경에 포함하지 않음
+observability

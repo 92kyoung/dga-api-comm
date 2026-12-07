@@ -1,11 +1,13 @@
 /**
  * OpenTelemetry 초기화. main.ts 의 "첫 번째 import" 여야 http/express 모듈 계측이 적용된다.
  *
- * - 기본 활성. OTEL_ENABLED=false 일 때만 비활성
+ * - 기본 비활성. OTEL_ENABLED=true 일 때만 동작
+ *   (trace_id / span_id 생성·전파·로그 기록은 OTel 없이 로거 모듈이 수행한다.
+ *    OTel 은 Span 을 OTel Collector 로 보내 Tempo/Jaeger 에서 볼 환경이 있을 때만 켠다)
  * - W3C Trace Context(traceparent) 로 서비스 간 추적 정보를 전파 (NodeSDK 기본 propagator)
  * - OTEL_EXPORTER_OTLP_ENDPOINT 가 있으면 OTLP/HTTP 로 Span 전송 (예: http://otel-collector:4318)
  *   없으면 Span 은 내보내지 않고 traceId 생성/전파만 수행한다.
- * - 로그의 traceId 는 OTel traceId 와 동일하게 기록되어 로그-Trace 연계가 가능하다. (Loki ↔ Tempo)
+ * - 로그의 trace_id 는 OTel trace ID 와 동일하게 기록되어, 트레이싱 백엔드가 있는 환경에서는 로그-Trace 연계가 가능하다.
  */
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { ExpressInstrumentation } from '@opentelemetry/instrumentation-express';
@@ -31,7 +33,7 @@ const noopSpanProcessor: SpanProcessor = {
   shutdown: () => Promise.resolve(),
 };
 
-if (process.env.OTEL_ENABLED !== 'false') {
+if (process.env.OTEL_ENABLED === 'true') {
   const exportEnabled = !!(
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT ??
     process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT

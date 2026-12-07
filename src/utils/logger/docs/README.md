@@ -90,6 +90,8 @@ AppLogger.info(message, data)          Nest 내부 로그 (Logger, 프레임워�
 
 ## 로컬에서 로그·흐름 보기 (Grafana)
 
+> **로컬 데모 전용입니다. 통합/운영 환경에는 포함하지 않습니다.** 로거 모듈은 Loki·Tempo 에 의존하지 않으며, OTel 은 기본 비활성이라 Span 을 어디로도 보내지 않습니다.
+
 dga-api-comm 저장소의 [observability/](../../../../observability/) 로 Grafana + Loki(로그) + Tempo(흐름) 를 띄워 로그와 요청 흐름을 한 화면에서 확인합니다. (로컬 개발용)
 
 ```bash
@@ -97,7 +99,7 @@ dga-api-comm 저장소의 [observability/](../../../../observability/) 로 Grafa
 docker compose -f observability/docker-compose.yml up -d
 
 # 2. 앱 실행 (Span 을 Tempo 로 전송)
-OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 pnpm start:dev
+OTEL_ENABLED=true OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 pnpm start:dev
 
 # 3. 요청 보내기
 curl http://localhost:3000/demo/chain
@@ -123,4 +125,5 @@ docker compose -f observability/docker-compose.yml down
 
 - Transaction Log (DB 저장: `transaction`, `gas_bumping`)
 - Access Log (로그인, 인증 성공/실패 이력)
-- Loki / Grafana 수집 설정 (권장 사항만 [integration.md](./integration.md#loki-수집) 에 정리)
+- 로그 수집기·저장소 (Loki, Tempo, Grafana 등). 통합/운영 환경의 수집 방식은 인프라 정책을 따름. Loki 계열 사용 시 권장 사항만 [integration.md](./integration.md#로그-수집기-연동-참고) 에 정리
+- [observability/](../../../../observability/) 의 Grafana/Loki/Tempo 구성은 로컬 데모 전용

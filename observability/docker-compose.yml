@@ -1,3 +1,5 @@
+# ⚠️ 로컬 데모 전용. 통합/운영 환경에 배포하지 않는다. (앱은 Loki/Tempo 에 의존하지 않음)
+#
 # 로컬 관측 환경: 로그(Loki) + 흐름(Tempo) 을 Grafana 한 화면에서 확인
 #
 #   앱 ──OTLP(Span)──────────────────► lgtm (Tempo)
@@ -7,7 +9,7 @@
 # 실행:  docker compose -f observability/docker-compose.yml up -d
 # 종료:  docker compose -f observability/docker-compose.yml down
 #
-# 앱은 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 로 실행한다. (README 참고)
+# 앱은 OTEL_ENABLED=true OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 로 실행한다. (README 참고)
 name: dga-api-comm-observability
 
 services:

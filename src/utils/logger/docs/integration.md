@@ -114,14 +114,14 @@ export class AppModule {}
 
 ## 5. 환경변수
 
-| 변수                          | 기본값                      | 설명                                                                                                         |
-| ----------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `SERVICE_NAME` | package.json 의 `name` | 서비스 이름. Console prefix, OTel serviceName, 로테이션 audit 파일명. 운영에서는 명시 권장 (예: `wallet-service`) |
-| `NODE_ENV`                    | `local`                     | `production` 이면 INFO 이상 강제                                                                             |
-| `LOG_LEVEL`                   | 운영 `info` / 그 외 `debug` | `error` \| `warn` \| `info` \| `debug`                                                                       |
-| `LOG_DIR`                     | `./logs`                    | 파일 로그 경로. 컨테이너에서는 `/app/logs`                                                                   |
-| `OTEL_ENABLED`                | `true`                      | OpenTelemetry 활성화. `false` 로 지정하면 비활성                                                             |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | (없음)                      | 설정 시 Span 을 OTLP/HTTP 로 전송. 없으면 TraceId 생성/전파만 수행                                           |
+| 변수                          | 기본값                      | 설명                                                                                                              |
+| ----------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `SERVICE_NAME`                | package.json 의 `name`      | 서비스 이름. Console prefix, OTel serviceName, 로테이션 audit 파일명. 운영에서는 명시 권장 (예: `wallet-service`) |
+| `NODE_ENV`                    | `local`                     | `production` 이면 INFO 이상 강제                                                                                  |
+| `LOG_LEVEL`                   | 운영 `info` / 그 외 `debug` | `error` \| `warn` \| `info` \| `debug`                                                                            |
+| `LOG_DIR`                     | `./logs`                    | 파일 로그 경로. 컨테이너에서는 `/app/logs`                                                                        |
+| `OTEL_ENABLED`                | `false`                     | OpenTelemetry 사용. OTel Collector 가 있는 환경에서만 `true` (trace_id / span_id 기록에는 필요 없음)              |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | (없음)                      | 설정 시 Span 을 OTLP/HTTP 로 전송. 없으면 TraceId 생성/전파만 수행                                                |
 
 ## 6. 기존 로그 코드 전환
 
@@ -166,9 +166,11 @@ VOLUME ["/app/logs"]
 
 로그 디렉터리는 애플리케이션 실행 사용자에게 쓰기 권한이 있어야 합니다.
 
-## Loki 수집
+## 로그 수집기 연동 (참고)
 
-Promtail 또는 Grafana Alloy 로 `/app/logs/*.log` 를 수집할 때 권장 사항입니다.
+이 모듈은 특정 수집기·저장소에 의존하지 않고 `LOG_DIR` 에 JSON Lines 파일만 남깁니다. 통합/운영 환경의 수집 방식은 인프라 정책을 따릅니다.
+
+아래는 Loki 계열(Promtail / Grafana Alloy)로 `/app/logs/*.log` 를 수집하는 경우의 권장 사항입니다.
 
 - `.audit/` 디렉터리와 `*.gz` 파일은 수집 대상에서 제외합니다.
 - 로그 Schema 에는 서비스 이름 필드가 없으므로, 수집기에서 `service` label 을 붙입니다. (컨테이너 이름, Job 이름 또는 static label)

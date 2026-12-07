@@ -15,7 +15,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 RUN mkdir -p /app/logs && chown -R node:node /app/logs
 USER node
-# 파일 로그는 볼륨으로 노출하여 Promtail/Alloy 가 수집 후 Loki 로 전송
+# 파일 로그는 볼륨으로 노출. 수집 방식(수집기·저장소)은 각 환경의 인프라 정책을 따른다
 VOLUME ["/app/logs"]
 EXPOSE 3000
 CMD ["node", "dist/main.js"]

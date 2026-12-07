@@ -1,0 +1,56 @@
+// 로그 파일 → Loki 수집 설정 (로컬 개발용)
+//
+// - application-*.log 만 수집한다. error-*.log 는 같은 ERROR 가 중복되므로 제외.
+// - .audit/ 와 *.gz 는 대상 아님 (패턴이 최상위 *.log 만 매칭)
+// - label 은 카디널리티가 낮은 값만: service_name, level, context
+// - trace_id / span_id 는 structured metadata 로 (label 로 쓰면 Loki 성능 저하)
+// - service_name 은 앱의 OTel service.name(SERVICE_NAME, 미설정 시 package.json name) 과 같아야
+//   Grafana 에서 Tempo(흐름) → Loki(로그) 이동이 동작한다.
+
+local.file_match "app" {
+  path_targets = [{
+    __path__     = "/logs/application-*.log",
+    service_name = "dga-api-comm",
+  }]
+}
+
+loki.source.file "app" {
+  targets       = local.file_match.app.targets
+  forward_to    = [loki.process.app.receiver]
+  // 실행 이후에 기록되는 로그만 수집 (이전 로그로 화면이 어지러워지지 않도록)
+  tail_from_end = true
+}
+
+loki.process "app" {
+  stage.json {
+    expressions = {
+      timestamp = "timestamp",
+      level     = "level",
+      context   = "context",
+      trace_id  = "trace_id",
+      span_id   = "span_id",
+    }
+  }
+
+  // 로그 시각은 수집 시각이 아니라 로그의 timestamp 필드
+  stage.timestamp {
+    source = "timestamp"
+    format = "RFC3339Nano"
+  }
+
+  stage.labels {
+    values = { level = "", context = "" }
+  }
+
+  stage.structured_metadata {
+    values = { trace_id = "", span_id = "" }
+  }
+
+  forward_to = [loki.write.lgtm.receiver]
+}
+
+loki.write "lgtm" {
+  endpoint {
+    url = "http://lgtm:3100/loki/api/v1/push"
+  }
+}

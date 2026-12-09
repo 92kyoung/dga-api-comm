@@ -4,13 +4,16 @@
  *   - maskData : 객체(data, http)를 필드명 기준으로 가림. 원본은 바꾸지 않는다
  */
 
+import { SECRET_MASK } from '../../app-config/config.definitions';
+
 // ===========================================================================
 // 1. 정책
 // ===========================================================================
 
-export const REDACTED = '[REDACTED]';
+/** 가린 값. app_configs 비밀값·접속 URL 마스킹과 같은 문자열을 쓴다 */
+export const REDACTED = SECRET_MASK;
 
-/** 기록 금지: 필드명에 포함되면 값 전체를 [REDACTED] 로 */
+/** 기록 금지: 필드명에 포함되면 값 전체를 REDACTED(********) 로 */
 export const REDACT_KEYWORDS: readonly string[] = [
   // Private Key, Seed, Mnemonic, MPC Key Share
   'privatekey',
@@ -83,10 +86,13 @@ export function maskPartial(value: string): string {
 
 // --- 문자열 마스킹 ---
 
-/** 'Bearer xxx' → 'Bearer [REDACTED]' */
+/** 'postgres://user:pass@host' → 'postgres://user:********@host' (DB/Redis 드라이버 오류에 섞인 접속 URL) */
+const URL_PASSWORD_REGEX = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)[^\s@/]+@/gi;
+
+/** 'Bearer xxx' → 'Bearer ********' */
 const AUTH_SCHEME_REGEX = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
 
-/** privateKey=xxx, "apiKey":"xxx", password: 'xxx' → 값만 [REDACTED] */
+/** privateKey=xxx, "apiKey":"xxx", password: 'xxx' → 값만 ******** */
 const KEY_VALUE_REGEX = new RegExp(
   String.raw`(${SENSITIVE_NAME_PATTERN}\\?["']?\s*[:=]\s*)(\\"[^"]*?\\"|"[^"]*"|'[^']*'|[^\s"'\\,;&}\]]+)`,
   'gi',
@@ -104,6 +110,10 @@ export function maskText(text: string): string {
   return (
     text
       .replace(
+        URL_PASSWORD_REGEX,
+        (_m, prefix: string) => `${prefix}${REDACTED}@`,
+      )
+      .replace(
         AUTH_SCHEME_REGEX,
         (_m, scheme: string) => `${scheme} ${REDACTED}`,
       )
@@ -118,9 +128,57 @@ export function maskText(text: string): string {
   );
 }
 
+// --- error 필드 ---
+
+/** 로그의 `error` 필드 (공통 Schema 2.3) */
+export interface ErrorField {
+  type: string;
+  message: string;
+  code?: string | number;
+  stack?: string;
+}
+
+export function isErrorLike(value: unknown): value is Error {
+  return (
+    value instanceof Error ||
+    (!!value &&
+      typeof value === 'object' &&
+      typeof (value as Error).message === 'string' &&
+      typeof (value as Error).stack === 'string')
+  );
+}
+
+/**
+ * 예외 → `error` 필드 { type, message, code?, stack? }
+ */
+export function toErrorField(value: unknown, withStack = true): ErrorField {
+  if (!isErrorLike(value)) {
+    if (value !== null && typeof value === 'object') {
+      const message = (value as { message?: unknown }).message;
+      return {
+        type: value.constructor?.name ?? 'Object',
+        message:
+          typeof message === 'string'
+            ? maskText(message)
+            : '[non-error value thrown]',
+      };
+    }
+    return { type: typeof value, message: maskText(String(value)) };
+  }
+
+  const out: ErrorField = {
+    type: value.name || 'Error',
+    message: maskText(value.message),
+  };
+  const code = (value as { code?: unknown }).code;
+  if (typeof code === 'string' || typeof code === 'number') out.code = code;
+  if (withStack && value.stack) out.stack = maskText(value.stack);
+  return out;
+}
+
 // --- 객체 마스킹 ---
 
-/** Error → { name, message, code?, cause? } (stack 은 최상위 필드에만) */
+/** data 안에 들어간 Error → { name, message, code?, cause? } */
 export function serializeError(
   err: Error,
   depth = 0,
@@ -164,7 +222,7 @@ export function maskData(
       return value;
   }
 
-  const obj = value as object;
+  const obj = value;
   if (depth >= MASK_MAX_DEPTH) return '[MaxDepth]';
   if (ancestors.has(obj)) return '[Circular]';
 

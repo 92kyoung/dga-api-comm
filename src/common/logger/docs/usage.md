@@ -144,7 +144,7 @@ try {
 
 - `stack` 은 최상위 필드로, 예외의 `name` / `message` 는 `data.error` 로 기록됩니다.
 - `err.message` 를 메시지에 이어 붙이지 마세요. (`'HSM sign failed: ' + err.message` X)
-- 예외를 다시 던진다면 컨트롤러까지 올라가 `AllExceptionsFilter` 가 한 번 더 기록합니다. 하위 계층에서는 업무 맥락(keyId 등)이 필요할 때만 기록하고, 단순 전달이라면 생략해도 됩니다.
+- 예외를 다시 던진다면 컨트롤러까지 올라가 `HttpExceptionFilter` 가 한 번 더 기록합니다. 하위 계층에서는 업무 맥락(keyId 등)이 필요할 때만 기록하고, 단순 전달이라면 생략해도 됩니다.
 - `error(message, { ... })` 처럼 Error 가 아닌 객체만 넘기면 `data` 로 처리됩니다.
 
 ### 4. 레벨 선택
@@ -156,7 +156,7 @@ try {
 | `info`  | 주요 업무·시스템 이벤트                     | Tx 제출, 키 생성 요청, 서비스 기동              |
 | `debug` | 개발용 상세 정보 (운영에서는 기록되지 않음) | 중간 계산값, 외부 응답 요약                     |
 
-HTTP 4xx/5xx 는 `AllExceptionsFilter` 가 자동으로 ERROR 를 남기므로 컨트롤러에서 따로 기록할 필요가 없습니다.
+HTTP 4xx/5xx 는 `HttpExceptionFilter` 가 자동으로 ERROR 를 남기므로 컨트롤러에서 따로 기록할 필요가 없습니다.
 
 ### 5. 반복 루프에서 info 남발 금지
 

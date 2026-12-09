@@ -11,7 +11,7 @@ import {
 import type { Request } from 'express';
 import { firstValueFrom } from 'rxjs';
 import { trace } from '@opentelemetry/api';
-import { AppLogger } from '../../comm/logger';
+import { AppLogger } from '../../common/logger/logger';
 import { DemoLoggerService, type SignRequest } from './demo-logger.service';
 
 /** 현재 OTel Span 의 traceId */

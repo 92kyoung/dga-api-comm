@@ -23,7 +23,7 @@ comm/logger/
 ├── trace.ts                         # OpenTelemetry 초기화: TraceId 생성·수신·전파 (main.ts 첫 줄에서 import)
 └── docs/                            # 이 문서
 
-comm/filter/exception.filter.ts      # 예외 ERROR 로그 + 공통 에러 응답 (LoggerModule 이 등록)
+comm/filter/http-exception.filter.ts # 예외 ERROR 로그 + 공통 에러 응답 (LoggerModule 이 등록)
 comm/dto/api-response.dto.ts         # 공통 응답 형식 (ApiResponseDto / ApiErrorResponseDto)
 deploy/observability/                # 로컬 데모용 Grafana/Loki/Tempo (저장소 루트, 서비스 복사 대상 아님)
 ```
@@ -73,6 +73,7 @@ AppLogger.info(message, data)          Nest 내부 로그 (Logger, 프레임워�
 | `LoggerModule`               | AppModule 에 import (요청 로그 미들웨어, 예외 필터)      |
 | `setupLogger`, `closeLogger` | 부트스트랩 시 초기화 / 종료 시 flush                     |
 | `NestLoggerAdapter`          | Nest 프레임워크 로그를 공통 Schema 로 변환               |
+| `setLogLevel`                | 실행 중 로그 레벨 변경 (예: DB 설정 재로딩 시)           |
 | `maskData`, `maskText`       | 로그 외 용도(예: 감사 로그 저장 전)로 마스킹이 필요할 때 |
 
 ## 로컬에서 로그·흐름 보기 (Grafana)

@@ -70,7 +70,7 @@ const filterLogs = () =>
     .mocked(emitHttpLog)
     .mock.calls.filter(([, context]) => context === 'ExceptionFilter');
 
-describe('AllExceptionsFilter', () => {
+describe('HttpExceptionFilter', () => {
   let app: INestApplication;
 
   beforeAll(async () => {

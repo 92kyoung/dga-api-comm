@@ -1,11 +1,18 @@
 /** 공통 로거. 자세한 설명은 docs/ 참고 */
-import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import type { LoggerService } from '@nestjs/common';
 import { isSpanContextValid, trace } from '@opentelemetry/api';
 import type { Request } from 'express';
 import type * as winston from 'winston';
-import { maskData, maskText } from './masking';
+import { CONFIG_DEFINITIONS } from '../app-config/config.definitions';
+import {
+  type ErrorField,
+  isErrorLike,
+  maskData,
+  maskText,
+  toErrorField,
+} from './utils/masking';
+import { SERVICE_NAME } from '../utils/service-name';
 import { winstonLoggerConfig } from './winston.config';
 
 // ===========================================================================
@@ -18,43 +25,42 @@ export interface LoggerConfig {
   service: string;
   level: LogLevel;
   dir: string;
+  /** false 면 파일(application/error) 없이 Console 만 쓴다. 기본 true */
+  files?: boolean;
 }
 
-// /**
-//  * 서비스 이름 결정. 로그(Console prefix, audit 파일명)와 OTel(trace.ts) 이 같은 규칙을 쓴다.
-//  *   SERVICE_NAME → npm_package_name → package.json 의 name → 'unknown-service'
-//  */
-// export function resolveServiceName(
-//   env: NodeJS.ProcessEnv = process.env,
-// ): string {
-//   if (env.SERVICE_NAME) return env.SERVICE_NAME;
-//   if (env.npm_package_name) return env.npm_package_name;
-//   try {
-//     const pkg = JSON.parse(
-//       readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'),
-//     ) as { name?: unknown };
-//     if (typeof pkg.name === 'string' && pkg.name) return pkg.name;
-//   } catch {
-//     // package.json 이 없거나 읽을 수 없으면 기본값
-//   }
-//   return 'unknown-service';
-// }
-
-/** 환경변수(SERVICE_NAME, LOG_LEVEL, LOG_DIR)로 설정을 만든다 */
-export function loadLoggerConfig(
-  env: NodeJS.ProcessEnv = process.env,
-): LoggerConfig {
-  const requested = env.LOG_LEVEL?.toLowerCase();
-  let level: LogLevel = env.NODE_ENV === 'production' ? 'info' : 'debug';
-  if (requested && (LOG_LEVELS as readonly string[]).includes(requested)) {
-    level = requested as LogLevel;
-  }
+/**
+ * 기동 직후 기본 설정 (app_configs 기본값과 같음). 환경변수는 읽지 않는다.
+ * AppConfigService 로드 후 LoggerModule 이 app_configs 의 LOG_LEVEL, LOG_DIR 로 맞춘다.
+ * service 는 package.json 의 name (service-name.ts)
+ */
+export function loadLoggerConfig(): LoggerConfig {
   return {
-    service: 'service-name',
-    //resolveServiceName(env),
-    level,
-    dir: path.resolve(env.LOG_DIR ?? 'logs'),
+    service: SERVICE_NAME,
+    level: toLogLevel(String(CONFIG_DEFINITIONS.LOG_LEVEL.default)),
+    dir: path.resolve(String(CONFIG_DEFINITIONS.LOG_DIR.default)),
+    // Jest 실행 중에는 실제 logs/ 에 쓰지 않는다 (테스트 로그가 운영 로그와 섞이지 않게)
+    files: process.env.JEST_WORKER_ID === undefined,
   };
+}
+
+/**
+ * app_configs LOG_LEVEL(winston 레벨 7종)을 공통 로거 레벨(4종)로 맞춘다.
+ *   http → info, verbose·silly → debug, 그 외(미설정 포함) → info
+ */
+export function toLogLevel(value: string | undefined): LogLevel {
+  switch (value?.toLowerCase()) {
+    case 'error':
+      return 'error';
+    case 'warn':
+      return 'warn';
+    case 'debug':
+    case 'verbose':
+    case 'silly':
+      return 'debug';
+    default:
+      return 'info';
+  }
 }
 
 // ===========================================================================
@@ -73,9 +79,25 @@ export interface HttpLogInfo {
 
 const startTimes = new WeakMap<Request, bigint>();
 
-/** 요청 시작 시각 기록 (duration_ms 계산용) */
-export function markRequestStart(req: Request): void {
-  if (!startTimes.has(req)) startTimes.set(req, process.hrtime.bigint());
+/**
+ * 요청 시작 시각 기록 (duration_ms 계산용).
+ */
+export function markRequestStart(req: Request): boolean {
+  if (startTimes.has(req)) return false;
+  startTimes.set(req, process.hrtime.bigint());
+  return true;
+}
+
+const errorLogged = new WeakSet<Request>();
+
+/** 예외 필터가 이 요청의 에러 로그를 남겼음을 표시 (요청 완료 로그를 생략하게) */
+export function markErrorLogged(req: Request): void {
+  errorLogged.add(req);
+}
+
+/** 예외 필터가 이 요청의 에러 로그를 이미 남겼는지 */
+export function isErrorLogged(req: Request): boolean {
+  return errorLogged.has(req);
 }
 
 function remoteIp(req: Request): string {
@@ -91,7 +113,8 @@ export function buildHttpLogInfo(
   const query = req.query as Record<string, unknown> | undefined;
   const start = startTimes.get(req);
   return {
-    remote_ip: remoteIp(req),
+    // TODO 필요한 경우 활성화
+    // remote_ip: remoteIp(req), 
     method: req.method,
     path: req.originalUrl.split('?')[0],
     ...(query && Object.keys(query).length > 0 ? { query: { ...query } } : {}),
@@ -151,6 +174,29 @@ export function getLoggerConfig(): LoggerConfig {
   return loggerConfig as LoggerConfig;
 }
 
+/**
+ * 실행 중 로그 레벨 변경 (예: DB 설정 재로딩). Console 과 application 파일에 적용된다.
+ * 잘못된 값이거나 이미 같은 레벨이면 false
+ */
+export function setLogLevel(level: string): boolean {
+  const next = level.toLowerCase();
+  const config = getLoggerConfig();
+  if (!(LOG_LEVELS as readonly string[]).includes(next)) return false;
+  if (config.level === next) return false;
+  config.level = next as LogLevel;
+  getRootLogger().level = next;
+  return true;
+}
+
+/** 로그 디렉터리 변경 (파일 transport 를 새로 만든다). 이미 같은 경로면 false */
+export function setLogDir(dir: string): boolean {
+  const config = getLoggerConfig();
+  const next = path.resolve(dir);
+  if (config.dir === next) return false;
+  initLogger({ ...config, dir: next });
+  return true;
+}
+
 /** 종료 시 남은 로그를 파일에 기록 */
 export function closeLogger(): Promise<void> {
   const logger = rootLogger;
@@ -162,24 +208,50 @@ export function closeLogger(): Promise<void> {
   });
 }
 
-interface LogEntry {
+/** `error` 필드를 만들 때의 옵션 (예외 필터용) */
+export interface ErrorLogOptions {
+  /** true 면 error.stack 을 남기지 않는다 (4xx) */
+  omitStack?: boolean;
+  /** error.code 를 이 값으로 (예: 응답 에러 코드 VALIDATION_ERROR) */
+  errorCode?: string;
+  /** error.message 를 이 값으로 (예: 클라이언트에 준 메시지) */
+  errorMessage?: string;
+}
+
+interface LogEntry extends ErrorLogOptions {
   level: LogLevel;
   context: string;
   message: string;
   data?: LogData;
   error?: unknown;
+  /** Nest 내부 로그가 넘긴 stack 문자열 (error(message, stack, context)) */
   stack?: string;
   http?: HttpLogInfo;
 }
 
-function isErrorLike(value: unknown): value is Error {
-  return (
-    value instanceof Error ||
-    (!!value &&
-      typeof value === 'object' &&
-      typeof (value as Error).message === 'string' &&
-      typeof (value as Error).stack === 'string')
-  );
+/** entry → `error` 필드. 예외도 stack 도 없으면 undefined */
+function buildErrorField(entry: LogEntry): ErrorField | undefined {
+  // TODO const withStack = !entry.omitStack;
+  const withStack = false; // stack 임시 비활성화
+  let field: ErrorField;
+
+  if (entry.error !== undefined) {
+    field = toErrorField(entry.error, withStack);
+    if (withStack && !field.stack && entry.stack) {
+      field.stack = maskText(entry.stack);
+    }
+  } else if (entry.stack) {
+    // Nest 내부 로그: 예외 객체 없이 stack 문자열만 온다. 첫 줄 'TypeName: ...' 에서 type 을 얻는다
+    const type = /^([\w$.]+)(?::|\r?\n|$)/.exec(entry.stack)?.[1] ?? 'Error';
+    field = { type, message: maskText(entry.message) };
+    if (withStack) field.stack = maskText(entry.stack);
+  } else {
+    return undefined;
+  }
+
+  if (entry.errorMessage) field.message = maskText(entry.errorMessage);
+  if (entry.errorCode) field.code = entry.errorCode;
+  return field;
 }
 
 /** 모든 로그가 거치는 곳. 공통 Schema 로 만들고 마스킹한다 */
@@ -190,6 +262,7 @@ function emit(entry: LogEntry): void {
   const record: Record<string, unknown> = {
     timestamp: new Date().toISOString(),
     level: entry.level,
+    service: getLoggerConfig().service,
     context: entry.context,
     message: maskText(entry.message),
   };
@@ -201,15 +274,11 @@ function emit(entry: LogEntry): void {
     record.span_id = span.spanId;
   }
 
-  const stack =
-    entry.stack ?? (isErrorLike(entry.error) ? entry.error.stack : undefined);
-  if (stack) record.stack = maskText(stack);
-
-  const data =
-    entry.error === undefined
-      ? entry.data
-      : { ...entry.data, error: entry.error };
-  if (data && Object.keys(data).length > 0) record.data = maskData(data);
+  if (entry.data && Object.keys(entry.data).length > 0) {
+    record.data = maskData(entry.data);
+  }
+  const error = buildErrorField(entry);
+  if (error) record.error = error;
   if (entry.http && Object.keys(entry.http).length > 0) {
     record.http = maskData(entry.http);
   }
@@ -223,7 +292,7 @@ export function emitHttpLog(
   context: string,
   message: string,
   http: HttpLogInfo,
-  options: { data?: LogData; error?: unknown } = {},
+  options: { data?: LogData; error?: unknown } & ErrorLogOptions = {},
 ): void {
   emit({ level, context, message, http, ...options });
 }
@@ -238,7 +307,7 @@ export function emitHttpLog(
  *   this.logger.error('Transaction submit failed', err, { chainId });
  */
 export class AppLogger {
-  constructor(private readonly context: string = 'Application') {}
+  constructor(private readonly context: string = 'Application') { }
 
   debug(message: string, data?: LogData): void {
     emit({ level: 'debug', context: this.context, message, data });

@@ -87,7 +87,7 @@ export class AppModule {}
 `LoggerModule` 은 `@Global` 이며 다음을 등록합니다.
 
 - 모든 라우트에 `TraceMiddleware`, `HttpLoggerMiddleware`
-- 전역 예외 필터 `AllExceptionsFilter` (`APP_FILTER`)
+- 전역 예외 필터 `HttpExceptionFilter` (`APP_FILTER`)
 - TraceId 헤더가 자동 첨부되는 `HttpModule` (export 되므로 각 모듈에서 `HttpService` 주입 가능)
 
 ### 기존 설정과 충돌하는 항목
@@ -96,12 +96,12 @@ export class AppModule {}
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `WinstonModule.forRoot(...)` / `WinstonModule.createLogger(...)` | 제거                                                                                                                    |
 | `app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER))`           | 제거 (`NestLoggerAdapter` 사용)                                                                                         |
-| 자체 전역 예외 필터 (`APP_FILTER` / `useGlobalFilters`)          | 제거. `AllExceptionsFilter` 가 로그와 공통 에러 응답을 함께 처리 (전역 필터가 둘이면 어느 쪽이 응답할지 불명확해짐)     |
+| 자체 전역 예외 필터 (`APP_FILTER` / `useGlobalFilters`)          | 제거. `HttpExceptionFilter` 가 로그와 공통 에러 응답을 함께 처리 (전역 필터가 둘이면 어느 쪽이 응답할지 불명확해짐)     |
 | 서비스별 `HttpModule.register(...)`                              | 유지 가능. 단, 그 인스턴스에는 TraceId 가 자동 첨부되지 않으므로 [tracing.md](./tracing.md#axios--fetch-직접-사용) 참고 |
 
 ### 에러 응답 형식
 
-`AllExceptionsFilter` 는 모든 HTTP 예외를 ERROR 로 기록하고 `ApiErrorResponseDto` 형식으로 응답합니다.
+`HttpExceptionFilter` 는 모든 HTTP 예외를 ERROR 로 기록하고 `ApiErrorResponseDto` 형식으로 응답합니다.
 
 ```json
 {

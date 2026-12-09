@@ -1,4 +1,4 @@
-import './comm/logger/trace'; // 반드시 첫 줄 (OpenTelemetry 계측)
+import './common/logger/trace'; // 반드시 첫 줄 (OpenTelemetry 계측)
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import {
@@ -6,15 +6,20 @@ import {
   closeLogger,
   NestLoggerAdapter,
   setupLogger,
-} from './comm/logger';
+} from './common/logger/logger';
+import { NestExpressApplication } from '@nestjs/platform-express';
 
-setupLogger();
 const logger = new AppLogger('Bootstrap');
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, {
-    logger: new NestLoggerAdapter(), // Nest Framework Log
-  });
+  // 1. 공통 로거 준비 (기본값으로 시작, app_configs 로드 후 LoggerModule 이 LOG_LEVEL/LOG_DIR 적용)
+  setupLogger();
+
+  // 2. NestJS 애플리케이션 생성. Nest 내부 로그도 공통 Schema 로 기록
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    logger: new NestLoggerAdapter(),
+  })
+
   app.enableShutdownHooks();
 
   const port = Number(process.env.PORT ?? 3000);
@@ -22,7 +27,9 @@ async function bootstrap(): Promise<void> {
   logger.info('Application started', { port });
 }
 
+
 bootstrap().catch((err: unknown) => {
-  logger.error('Application failed to start', err);
+  logger.error('Bootstrap failed', err);
   void closeLogger().finally(() => process.exit(1));
 });
+

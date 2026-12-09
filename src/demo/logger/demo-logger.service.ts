@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { AppLogger } from '../../comm/logger';
+import { AppLogger } from '../../common/logger/logger';
 
 export interface SignRequest {
   keyId: string;

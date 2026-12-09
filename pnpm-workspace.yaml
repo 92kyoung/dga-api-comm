@@ -1,3 +1,4 @@
 allowBuilds:
   protobufjs: false
   '@parcel/watcher': false
+  '@scarf/scarf': false

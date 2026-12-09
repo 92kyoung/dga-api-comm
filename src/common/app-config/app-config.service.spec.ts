@@ -1,0 +1,185 @@
+import { Logger } from '@nestjs/common';
+import Redis from 'ioredis';
+import { Repository } from 'typeorm';
+import { AppConfigService } from './app-config.service';
+import { CONFIG_SNAPSHOT_REDIS_KEY } from './app-config.constants';
+import { AppConfig } from './entities/app-config.entity';
+
+type Rows = Record<string, string | null>;
+
+function createRepository(rows: Rows) {
+  return {
+    find: jest
+      .fn()
+      .mockResolvedValue(
+        Object.entries(rows).map(([key, value]) => ({ key, value })),
+      ),
+  };
+}
+
+function createRedis(cached: string | null = null) {
+  return {
+    get: jest.fn().mockResolvedValue(cached),
+    set: jest.fn().mockResolvedValue('OK'),
+  };
+}
+
+function createService(
+  repository: ReturnType<typeof createRepository>,
+  redis: ReturnType<typeof createRedis>,
+) {
+  return new AppConfigService(
+    repository as unknown as Repository<AppConfig>,
+    redis as unknown as Redis,
+  );
+}
+
+describe('AppConfigService.load', () => {
+  let warnSpy: jest.SpyInstance;
+  let logSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+  });
+
+  afterEach(() => {
+    warnSpy.mockRestore();
+    logSpy.mockRestore();
+  });
+
+  it('uses Redis cache when present and valid (RDB is not queried)', async () => {
+    const repository = createRepository({ PORT: '9999' });
+    const redis = createRedis(
+      JSON.stringify({
+        version: 111,
+        rows: { PORT: '4100', LOG_LEVEL: 'debug' },
+      }),
+    );
+    const service = createService(repository, redis);
+
+    await service.load();
+
+    expect(repository.find).not.toHaveBeenCalled();
+    expect(redis.set).not.toHaveBeenCalled();
+    expect(service.getSource()).toBe('redis');
+    expect(service.getVersion()).toBe(111);
+    expect(service.get('PORT')).toBe(4100);
+    expect(service.get('LOG_LEVEL')).toBe('debug');
+  });
+
+  it('loads from RDB on cache miss and caches it in Redis without TTL', async () => {
+    const repository = createRepository({ PORT: '4200', MPC_API_KEY: 'k' });
+    const redis = createRedis(null);
+    const service = createService(repository, redis);
+
+    await service.load();
+
+    expect(repository.find).toHaveBeenCalledTimes(1);
+    expect(service.getSource()).toBe('rdb');
+    expect(service.get('PORT')).toBe(4200);
+
+    expect(redis.set).toHaveBeenCalledTimes(1);
+    const [key, payload, ...args] = redis.set.mock.calls[0] as [
+      string,
+      string,
+      ...string[],
+    ];
+    expect(key).toBe(CONFIG_SNAPSHOT_REDIS_KEY);
+    expect(args).toEqual(['NX']); // EX/PX 없음 = TTL 없음
+    expect(JSON.parse(payload)).toEqual({
+      version: service.getVersion(),
+      rows: { PORT: '4200', MPC_API_KEY: 'k' },
+    });
+  });
+
+  it('boots from RDB when Redis is down (get and set both fail)', async () => {
+    const repository = createRepository({ PORT: '4300' });
+    const redis = createRedis();
+    redis.get.mockRejectedValue(new Error("Stream isn't writeable"));
+    redis.set.mockRejectedValue(new Error("Stream isn't writeable"));
+    const service = createService(repository, redis);
+
+    await expect(service.load()).resolves.toBeUndefined();
+
+    expect(service.getSource()).toBe('rdb');
+    expect(service.get('PORT')).toBe(4300);
+  });
+
+  it('falls back to RDB when Redis cache is corrupted', async () => {
+    const repository = createRepository({ PORT: '4400' });
+    const service = createService(repository, createRedis('{not json'));
+
+    await service.load();
+
+    expect(service.getSource()).toBe('rdb');
+    expect(service.get('PORT')).toBe(4400);
+  });
+
+  it('falls back to RDB when Redis cache fails validation', async () => {
+    const repository = createRepository({ PORT: '4500' });
+    const redis = createRedis(
+      JSON.stringify({ version: 1, rows: { PORT: 'not-a-number' } }),
+    );
+    const service = createService(repository, redis);
+
+    await service.load();
+
+    expect(service.getSource()).toBe('rdb');
+    expect(service.get('PORT')).toBe(4500);
+  });
+
+  it('refuses to start when RDB values are invalid', async () => {
+    const repository = createRepository({ PORT: 'abc', LOG_LEVEL: 'trace' });
+    const service = createService(repository, createRedis(null));
+
+    await expect(service.load()).rejects.toThrow(/PORT=abc.*LOG_LEVEL=trace/);
+  });
+
+  it('keeps existing Redis cache when another instance wrote it first (NX)', async () => {
+    const repository = createRepository({ PORT: '4600' });
+    const redis = createRedis(null);
+    redis.set.mockResolvedValue(null);
+    const service = createService(repository, redis);
+
+    await service.load();
+
+    expect(service.get('PORT')).toBe(4600);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('already exists'),
+    );
+  });
+});
+
+describe('AppConfigService.get', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('returns typed values with defaults, undefined for unset keys', async () => {
+    const service = createService(
+      createRepository({
+        CIRCUIT_BREAKER_ENABLED: 'false',
+        INTERNAL_API_KEY: '',
+      }),
+      createRedis(null),
+    );
+    await service.load();
+
+    expect(service.get<boolean>('CIRCUIT_BREAKER_ENABLED')).toBe(false);
+    expect(service.get<number>('HTTP_TIMEOUT_MS')).toBe(30000);
+    expect(service.get('INTERNAL_API_KEY')).toBeUndefined();
+    expect(service.get('UNKNOWN_KEY')).toBeUndefined();
+  });
+
+  it('throws if used before load()', () => {
+    const service = createService(createRepository({}), createRedis(null));
+
+    expect(() => service.get('PORT')).toThrow(/not loaded/);
+  });
+});

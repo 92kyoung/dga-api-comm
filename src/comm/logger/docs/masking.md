@@ -1,6 +1,6 @@
 # 마스킹 정책
 
-개발자가 실수로 민감정보를 로그에 남기는 것을 막기 위해, Winston 공통 Format(`standardFormat`) 단계에서 모든 로그에 마스킹을 적용합니다. 서비스 코드에서 별도 마스킹을 구현하지 않습니다.
+개발자가 실수로 민감정보를 로그에 남기는 것을 막기 위해, 모든 로그가 거치는 `emit()`(logger.ts) 단계에서 모든 로그에 마스킹을 적용합니다. 서비스 코드에서 별도 마스킹을 구현하지 않습니다.
 
 - Console, Application Log, Error Log 모두 같은 결과로 출력됩니다.
 - 중첩 객체와 배열 내부까지 검사합니다.
@@ -72,13 +72,13 @@
 
 ## 정책 변경
 
-필드 목록은 [masking.constants.ts](../masking/masking.constants.ts) 한 곳에서 관리합니다.
+필드 목록은 [masking.ts](../masking.ts) 맨 위 "1. 정책" 섹션 한 곳에서 관리합니다.
 
 - 기록 금지 필드 추가 → `REDACT_KEYWORDS`
 - 부분 마스킹 필드 추가 → `MASK_KEYWORDS`
 - 문자열 패턴에서도 잡아야 한다면 → `SENSITIVE_NAME_PATTERN` 에도 추가
 
-키워드는 정규화된 형태(소문자, 구분자 없음)로 적습니다. 변경 후에는 [mask.util.spec.ts](../masking/mask.util.spec.ts) 에 케이스를 추가하고 `pnpm test` 로 확인합니다.
+키워드는 정규화된 형태(소문자, 구분자 없음)로 적습니다. 변경 후에는 [masking.spec.ts](../masking.spec.ts) 에 케이스를 추가하고 `pnpm test` 로 확인합니다.
 
 서비스별로 정책이 달라지면 로그 간 일관성이 깨지므로, 목록 변경은 모든 서비스에 같이 반영하는 것을 원칙으로 합니다.
 

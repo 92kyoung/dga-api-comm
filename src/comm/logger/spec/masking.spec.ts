@@ -1,4 +1,4 @@
-import { getKeyPolicy, maskData, maskPartial, maskText } from './mask.util';
+import { getKeyPolicy, maskData, maskPartial, maskText } from '../masking';
 
 describe('getKeyPolicy', () => {
   it.each([
@@ -125,5 +125,19 @@ describe('maskText', () => {
   it('공개 정보(tx hash 등)는 유지한다', () => {
     const txHash = '0x' + '1'.repeat(64);
     expect(maskText(`txHash=${txHash}`)).toBe(`txHash=${txHash}`);
+  });
+
+  it('단어 중간에 붙은 민감 필드명도 가린다', () => {
+    expect(maskText('cfg gasPayerPrivateKey=0xdead x-api-key: k1')).toBe(
+      'cfg gasPayerPrivateKey=[REDACTED] x-api-key: [REDACTED]',
+    );
+  });
+
+  it('구분자 없는 긴 문자열도 선형 시간에 처리한다 (정규식 역추적 방지)', () => {
+    // 수정 전에는 50KB 에 약 5초가 걸렸다 (길이의 제곱에 비례)
+    const long = 'A'.repeat(200_000);
+    const started = Date.now();
+    expect(maskText(long)).toBe(long.slice(0, 10) + `...(len=${long.length})`);
+    expect(Date.now() - started).toBeLessThan(500);
   });
 });

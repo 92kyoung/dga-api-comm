@@ -5,7 +5,9 @@ NestJS 11 / Express 기반 서비스에 공통 로거를 적용하는 절차입�
 ## 1. 파일 복사
 
 ```
-src/comm/logger/   → 대상 서비스 src/comm/logger/   (폴더 통째로, observability/ 는 제외)
+src/comm/logger/   → 대상 서비스 src/comm/logger/   (폴더 통째로)
+src/comm/dto/      → 대상 서비스 src/comm/dto/      (공통 에러 응답 형식)
+src/comm/filter/   → 대상 서비스 src/comm/filter/   (예외 필터. LoggerModule 이 등록)
 ```
 
 - `*.spec.ts` 는 선택입니다. 함께 복사하면 `pnpm add -D winston-transport` 가 필요합니다.
@@ -42,34 +44,28 @@ pnpm add winston winston-daily-rotate-file axios \
 ## 3. main.ts
 
 ```ts
-import './comm/logger/tracing'; // 반드시 첫 줄
+import './comm/logger/trace'; // 반드시 첫 줄
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import {
   AppLogger,
   closeLogger,
-  initLogger,
   NestLoggerAdapter,
+  setupLogger,
 } from './comm/logger';
 
+// NestFactory.create 이전. 설정 로드 + unhandledRejection / uncaughtException 로깅 등록
+setupLogger();
 const logger = new AppLogger('Bootstrap');
 
-process.on('unhandledRejection', (reason) =>
-  logger.error('Unhandled promise rejection', reason),
-);
-process.on('uncaughtException', (err) => {
-  logger.error('Uncaught exception', err);
-  void closeLogger().finally(() => process.exit(1));
-});
-
 async function bootstrap() {
-  initLogger(); // NestFactory.create 이전
   const app = await NestFactory.create(AppModule, {
     logger: new NestLoggerAdapter(),
   });
   app.enableShutdownHooks();
-  await app.listen(Number(process.env.PORT ?? 3000));
-  logger.info('Application started');
+  const port = Number(process.env.PORT ?? 3000);
+  await app.listen(port);
+  logger.info('Application started', { port });
 }
 bootstrap().catch((err) => {
   logger.error('Application failed to start', err);
@@ -77,7 +73,7 @@ bootstrap().catch((err) => {
 });
 ```
 
-`import './comm/logger/tracing'` 이 다른 import 보다 뒤에 있으면 `http` / `express` 모듈이 이미 로드된 상태라 OpenTelemetry 계측이 적용되지 않습니다.
+`import './comm/logger/trace'` 이 다른 import 보다 뒤에 있으면 `http` / `express` 모듈이 이미 로드된 상태라 OpenTelemetry 계측이 적용되지 않습니다.
 
 ## 4. AppModule
 
@@ -96,16 +92,42 @@ export class AppModule {}
 
 ### 기존 설정과 충돌하는 항목
 
-| 기존 설정                                                        | 조치                                                                                                                                                                  |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `WinstonModule.forRoot(...)` / `WinstonModule.createLogger(...)` | 제거                                                                                                                                                                  |
-| `app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER))`           | 제거 (`NestLoggerAdapter` 사용)                                                                                                                                       |
-| 자체 응답 형식을 만드는 전역 예외 필터                           | 그 필터를 유지하고 `logger.module.ts` 의 `APP_FILTER` 등록을 제거. 대신 자체 필터 안에서 `AppLogger.error` 로 기록 (전역 필터가 둘이면 어느 쪽이 응답할지 불명확해짐) |
-| 서비스별 `HttpModule.register(...)`                              | 유지 가능. 단, 그 인스턴스에는 TraceId 가 자동 첨부되지 않으므로 [tracing.md](./tracing.md#axios--fetch-직접-사용) 참고                                               |
+| 기존 설정                                                        | 조치                                                                                                                    |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `WinstonModule.forRoot(...)` / `WinstonModule.createLogger(...)` | 제거                                                                                                                    |
+| `app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER))`           | 제거 (`NestLoggerAdapter` 사용)                                                                                         |
+| 자체 전역 예외 필터 (`APP_FILTER` / `useGlobalFilters`)          | 제거. `AllExceptionsFilter` 가 로그와 공통 에러 응답을 함께 처리 (전역 필터가 둘이면 어느 쪽이 응답할지 불명확해짐)     |
+| 서비스별 `HttpModule.register(...)`                              | 유지 가능. 단, 그 인스턴스에는 TraceId 가 자동 첨부되지 않으므로 [tracing.md](./tracing.md#axios--fetch-직접-사용) 참고 |
 
-> **API 응답 Body 는 바뀌지 않습니다.** `AllExceptionsFilter` 는 ERROR 로그만 남기고 응답은 Nest 기본 예외 처리에 그대로 맡깁니다. 이 모듈이 응답에 주는 영향은 **응답 헤더 `x-trace-id` 추가** 하나뿐입니다.
->
-> 브라우저에서 다른 도메인의 API 를 호출하는 프론트엔드가 이 헤더를 읽으려면 CORS 에서 노출해야 합니다.
+### 에러 응답 형식
+
+`AllExceptionsFilter` 는 모든 HTTP 예외를 ERROR 로 기록하고 `ApiErrorResponseDto` 형식으로 응답합니다.
+
+```json
+{
+  "success": false,
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Validation failed",
+    "details": ["..."]
+  },
+  "timestamp": "2026-12-08T01:23:45.678Z"
+}
+```
+
+| 예외                                           | `code`                                          | `message`                                                                | `details`    |
+| ---------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------ | ------------ |
+| `HttpException` (message 배열, ValidationPipe) | `VALIDATION_ERROR`                              | `Validation failed`                                                      | message 배열 |
+| `HttpException` (객체 응답)                    | `error` → `errorCode` → `INTERNAL_SERVER_ERROR` | 응답의 `message`                                                         | `null`       |
+| `HttpException` (문자열 응답)                  | `INTERNAL_SERVER_ERROR`                         | 그 문자열                                                                | `null`       |
+| body-parser 등 `http-errors` (413 등)          | `BAD_REQUEST`                                   | 에러 message                                                             | `null`       |
+| 그 외 (5xx)                                    | `INTERNAL_SERVER_ERROR`                         | Error 의 message (없으면 `An unexpected internal server error occurred`) | `null`       |
+
+- Nest 기본 예외(`BadRequestException` 등)는 `error` 필드가 있으므로 `code` 가 `Bad Request`, `Not Found` 처럼 기록됩니다. 업무 코드를 쓰려면 `new HttpException({ errorCode: 'KEY_NOT_FOUND', message: '...' }, 404)` 처럼 던집니다.
+- 5xx 도 Error 의 message 를 그대로 응답합니다. stack 은 응답에 포함되지 않고 로그에만 기록되며, 응답 헤더 `x-trace-id` 로 해당 로그를 찾습니다. (DB·외부 시스템 에러 메시지가 그대로 노출될 수 있으므로 민감한 내용은 HttpException 으로 감싸서 던집니다)
+- 성공 응답은 `ApiResponseDto.success(data)` 를 사용합니다. (`comm/logger` 에서 export)
+
+> 이 모듈은 응답 헤더 **`x-trace-id`** 를 추가합니다. 브라우저에서 다른 도메인의 API 를 호출하는 프론트엔드가 이 헤더를 읽으려면 CORS 에서 노출해야 합니다.
 >
 > ```ts
 > app.enableCors({ /* 기존 설정 */ exposedHeaders: ['x-trace-id'] });
@@ -113,15 +135,13 @@ export class AppModule {}
 
 ## 5. 환경변수
 
-| 변수                          | 기본값                      | 설명                                                                                                                                                                                                                            |
-| ----------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SERVICE_NAME`                | package.json 의 `name`      | 서비스 이름. Console prefix, OTel serviceName, 로테이션 audit 파일명. 운영에서는 명시 권장 (예: `wallet-service`)                                                                                                               |
-| `NODE_ENV`                    | `local`                     | `production` 이면 INFO 이상 강제                                                                                                                                                                                                |
-| `LOG_LEVEL`                   | 운영 `info` / 그 외 `debug` | `error` \| `warn` \| `info` \| `debug`                                                                                                                                                                                          |
-| `LOG_DIR`                     | `./logs`                    | 파일 로그 경로. 컨테이너에서는 `/app/logs`                                                                                                                                                                                      |
-| `LOG_HTTP_EXCLUDE`            | (없음 = 전부 기록)          | `http` 필드에서 뺄 하위 필드. 쉼표 구분 (`remote_ip`, `method`, `path`, `query`, `status_code`, `duration_ms`). 미설정·빈 값이면 전부 기록, 알 수 없는 이름은 무시하고 기동 시 warn. `status_code`·`duration_ms` 는 제외 비권장 |
-| `OTEL_ENABLED`                | `false`                     | OpenTelemetry 사용. OTel Collector 가 있는 환경에서만 `true` (trace_id / span_id 기록에는 필요 없음)                                                                                                                            |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | (없음)                      | 설정 시 Span 을 OTLP/HTTP 로 전송. 없으면 TraceId 생성/전파만 수행                                                                                                                                                              |
+| 변수                          | 기본값                      | 설명                                                                                                              |
+| ----------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `SERVICE_NAME`                | package.json 의 `name`      | 서비스 이름. Console prefix, OTel serviceName. 운영에서는 명시 권장 (예: `wallet-service`) |
+| `NODE_ENV`                    | `local`                     | `production` 이면 운영 환경 (`LOG_LEVEL` 미설정 시 기본 레벨 `info`)                                              |
+| `LOG_LEVEL`                   | 운영 `info` / 그 외 `debug` | `error` \| `warn` \| `info` \| `debug`                                                                            |
+| `LOG_DIR`                     | `./logs`                    | 파일 로그 경로. 컨테이너에서는 `/app/logs`                                                                        |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318`     | Span 을 보낼 OTel Collector (OTLP/HTTP). 수신처가 없어도 trace_id 생성·전파·로그 기록은 정상 동작                 |
 
 ## 6. 기존 로그 코드 전환
 
@@ -172,7 +192,7 @@ VOLUME ["/app/logs"]
 
 아래는 Loki 계열(Promtail / Grafana Alloy)로 `/app/logs/*.log` 를 수집하는 경우의 권장 사항입니다.
 
-- `.audit/` 디렉터리와 `*.gz` 파일은 수집 대상에서 제외합니다.
+- `*.gz` 파일과 로테이션 상태 파일(`.*-audit.json`)은 수집 대상에서 제외합니다.
 - 로그 Schema 에는 서비스 이름 필드가 없으므로, 수집기에서 `service` label 을 붙입니다. (컨테이너 이름, Job 이름 또는 static label)
 - JSON stage 로 파싱한 뒤 `service`(수집기 부여), `level`, `context` 만 label 로 사용합니다.
 - `trace_id`, `span_id`, `http.*` 는 값의 종류가 많아 label 로 쓰면 Loki 성능이 떨어집니다. structured metadata 로 두고 `| json | trace_id="..."` 로 조회합니다.

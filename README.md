@@ -39,4 +39,4 @@ pnpm test:e2e   # e2e 테스트 (test/<표준>.e2e-spec.ts)
 
 ## 로컬 관측 환경
 
-[src/comm/logger/observability/](src/comm/logger/observability/) 에 로컬용 Grafana + Loki(로그) + Tempo(흐름) 구성이 있습니다. **데모·로컬 확인 전용이며 통합/운영 환경에는 포함하지 않습니다.** (이미지 빌드에서도 제외) 사용법은 [Logger 문서](src/comm/logger/docs/README.md#로컬에서-로그흐름-보기-grafana) 를 참고하세요.
+[deploy/observability/](deploy/observability/) 에 로컬용 Grafana + Loki(로그) + Tempo(흐름) 구성이 있습니다. **데모·로컬 확인 전용이며 통합/운영 환경에는 포함하지 않습니다.** (이미지 빌드에서도 제외) 사용법은 [Logger 문서](src/comm/logger/docs/README.md#로컬에서-로그흐름-보기-grafana) 를 참고하세요.

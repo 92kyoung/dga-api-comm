@@ -5,4 +5,4 @@ import { DemoModule } from './demo/demo.module';
 @Module({
   imports: [LoggerModule, DemoModule],
 })
-export class AppModule {}
+export class AppModule { }

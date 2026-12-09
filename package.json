@@ -17,7 +17,7 @@
     "start:prod": "node dist/main",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "jest --passWithNoTests",
-    "test:e2e": "jest --config ./test/jest-e2e.json --runInBand --passWithNoTests"
+    "test:e2e": "nest build && jest --config ./test/jest-e2e.json --runInBand --passWithNoTests"
   },
   "jest": {
     "moduleFileExtensions": [

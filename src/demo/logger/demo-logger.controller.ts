@@ -10,13 +10,15 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { firstValueFrom } from 'rxjs';
-import {
-  AppLogger,
-  parseTraceparent,
-  TRACEPARENT_HEADER,
-  TraceContext,
-} from '../../comm/logger';
+import { trace } from '@opentelemetry/api';
+import { AppLogger } from '../../comm/logger';
 import { DemoLoggerService, type SignRequest } from './demo-logger.service';
+
+/** 현재 OTel Span 의 traceId */
+const currentTraceId = () => trace.getActiveSpan()?.spanContext().traceId;
+
+/** traceparent 헤더(00-{traceId}-{spanId}-{flags})에서 traceId 부분 */
+const traceIdOf = (traceparent?: string) => traceparent?.split('-')[1];
 
 @Controller()
 export class DemoLoggerController {
@@ -25,7 +27,7 @@ export class DemoLoggerController {
   constructor(
     private readonly demoLoogerService: DemoLoggerService,
     private readonly http: HttpService,
-  ) {}
+  ) { }
 
   @Get('health')
   health(): { status: string } {
@@ -52,16 +54,16 @@ export class DemoLoggerController {
     this.logger.info('Downstream service responded', {
       receivedTraceId: data.receivedTraceId,
     });
-    return { traceId: TraceContext.getTraceId(), downstream: data };
+    return { traceId: currentTraceId(), downstream: data };
   }
 
   @Get('demo/downstream')
-  downstream(@Headers(TRACEPARENT_HEADER) traceparent?: string) {
+  downstream(@Headers('traceparent') traceparent?: string) {
     this.logger.info('Downstream request handled');
     return {
       // 상위 서비스(chain)가 traceparent 로 보낸 traceId
-      receivedTraceId: parseTraceparent(traceparent),
-      currentTraceId: TraceContext.getTraceId(),
+      receivedTraceId: traceIdOf(traceparent),
+      currentTraceId: currentTraceId(),
     };
   }
 

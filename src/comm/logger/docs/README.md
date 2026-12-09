@@ -16,30 +16,19 @@
 ```
 comm/logger/
 ├── index.ts                         # 외부 공개 API (여기서만 import)
-├── logger.config.ts                 # 환경변수 → LoggerConfig
-├── winston.config.ts                # Transport 구성 (Console / application / error)
-├── tracing.ts                       # OpenTelemetry 초기화 (main.ts 첫 줄에서 import)
-├── app-logger.ts                    # AppLogger, NestLoggerAdapter, initLogger/closeLogger
-├── logger.module.ts                 # 미들웨어 · 예외 필터 · TraceId 전파 일괄 등록
-├── formats/
-│   ├── standard.format.ts           # Schema 정규화 + 마스킹 (모든 출력 공통)
-│   └── console.format.ts            # Nest 스타일 콘솔 출력
-├── masking/
-│   ├── masking.constants.ts         # 민감 필드 목록 ← 정책 변경 시 이 파일만 수정
-│   └── mask.util.ts
-├── trace/
-│   └── trace-context.ts             # AsyncLocalStorage 기반 TraceId, W3C traceparent
-├── http/
-│   ├── trace.middleware.ts          # TraceId 생성/유지, 요청 단위 SpanId 발급, 응답 헤더 x-trace-id
-│   ├── http-logger.middleware.ts    # 요청 처리 요약 로그 (http 필드)
-│   ├── http-log.util.ts             # http 필드 생성 (remote_ip, method, path, query, status_code, duration_ms)
-│   ├── all-exceptions.filter.ts     # HTTP 4xx/5xx → ERROR
-│   └── trace-propagation.service.ts # HttpService 호출 시 TraceId 헤더 자동 첨부
-├── observability/                   # 로컬 데모용 Grafana/Loki/Tempo (서비스 복사 대상 아님)
+├── logger.ts                        # 로거 본체: 환경변수 설정, http 필드, AppLogger, NestLoggerAdapter, setupLogger/closeLogger
+├── winston.config.ts                # 출력 형식(JSON Lines, Console) + 출력 대상(Transport)
+├── logger.module.ts                 # Nest 연동: 요청 미들웨어(x-trace-id + 요약 로그), 예외 필터 등록
+├── masking.ts                       # 마스킹 정책(파일 맨 위 "1. 정책" ← 정책 변경 시 여기만 수정) + 처리
+├── trace.ts                         # OpenTelemetry 초기화: TraceId 생성·수신·전파 (main.ts 첫 줄에서 import)
 └── docs/                            # 이 문서
+
+comm/filter/exception.filter.ts      # 예외 ERROR 로그 + 공통 에러 응답 (LoggerModule 이 등록)
+comm/dto/api-response.dto.ts         # 공통 응답 형식 (ApiResponseDto / ApiErrorResponseDto)
+deploy/observability/                # 로컬 데모용 Grafana/Loki/Tempo (저장소 루트, 서비스 복사 대상 아님)
 ```
 
-`tracing.ts`(OpenTelemetry 초기화)는 `index.ts` 로 export 하지 않습니다. http 계측 전에 로드돼야 하므로 `main.ts` 첫 줄에서 `import './comm/logger/tracing'` 으로 직접 import 합니다.
+`trace.ts` 는 http 계측 전에 로드돼야 하므로 `main.ts` 첫 줄에서 `import './comm/logger/trace'` 로 직접 import 합니다. (그래서 이 파일은 http / express / Nest 모듈을 import 하지 않습니다)
 
 ## 로그 처리 흐름
 
@@ -48,11 +37,11 @@ AppLogger.info(message, data)          Nest 내부 로그 (Logger, 프레임워�
         │                                       │
         │                              NestLoggerAdapter
         ▼                                       │
-  emit(): context, trace_id/span_id(현재 요청), stack 부착 ◄─┘
+  emit(): 공통 Schema 완성 + 마스킹 (1회, 모든 출력 공통) ◄─┘
+          (context, trace_id/span_id(현재 요청), stack, data, http)
         │
         ▼
   Winston Logger
-        │  standardFormat  ── Schema 정규화 + 마스킹 (1회, 모든 출력 공통)
         ├──────────────────────┬──────────────────────────┐
         ▼                      ▼                          ▼
   Console               application-*.log           error-*.log
@@ -71,44 +60,40 @@ AppLogger.info(message, data)          Nest 내부 로그 (Logger, 프레임워�
 
 - 파일명 날짜는 UTC 기준입니다. (`timestamp` 필드와 일치)
 - ERROR 로그는 Application / Error 두 파일에 같은 내용으로 기록됩니다. Application 파일에서는 정상 흐름과 오류를 시간순으로, Error 파일에서는 오류만 빠르게 볼 수 있습니다.
-- 로테이션 상태 파일은 `{LOG_DIR}/.audit/` 에 저장됩니다. 수집 대상에서 제외하세요.
-- 운영(`NODE_ENV=production`)에서는 `LOG_LEVEL=debug` 를 지정해도 `info` 로 강제됩니다.
+- 로테이션 상태 파일은 `{LOG_DIR}/.<hash>-audit.json` 으로 저장됩니다. 수집 대상에서 제외하세요.
+- 레벨은 `LOG_LEVEL` 에 지정한 값을 그대로 따릅니다. 미설정이면 운영(`NODE_ENV=production`) `info`, 그 외 `debug` 입니다.
 
 ## 공개 API
 
 `comm/logger` 내부 파일을 직접 import 하지 말고 `index.ts` 를 통해 사용합니다.
 
-| 이름                                   | 용도                                                            |
-| -------------------------------------- | --------------------------------------------------------------- |
-| `AppLogger`                            | 서비스 코드에서 로그 작성                                       |
-| `LoggerModule`                         | AppModule 에 import (미들웨어, 예외 필터, TraceId 전파)         |
-| `initLogger`, `closeLogger`            | 부트스트랩 시 초기화 / 종료 시 flush                            |
-| `NestLoggerAdapter`                    | Nest 프레임워크 로그를 공통 Schema 로 변환                      |
-| `TraceContext`                         | 현재 TraceId 조회, 요청 외 작업에 TraceId 부여                  |
-| `buildOutgoingTraceHeaders`            | axios / fetch 직접 호출, 메시지 발행 시 `traceparent` 헤더 생성 |
-| `parseTraceparent`                     | 수신한 `traceparent` (메시지 헤더 등) 에서 traceId 추출         |
-| `maskData`, `maskText`, `getKeyPolicy` | 로그 외 용도(예: 감사 로그 저장 전)로 마스킹이 필요할 때        |
-| `resolveServiceName`                   | 서비스 이름 결정 (`SERVICE_NAME` → package.json `name`)         |
+| 이름                         | 용도                                                     |
+| ---------------------------- | -------------------------------------------------------- |
+| `AppLogger`                  | 서비스 코드에서 로그 작성                                |
+| `LoggerModule`               | AppModule 에 import (요청 로그 미들웨어, 예외 필터)      |
+| `setupLogger`, `closeLogger` | 부트스트랩 시 초기화 / 종료 시 flush                     |
+| `NestLoggerAdapter`          | Nest 프레임워크 로그를 공통 Schema 로 변환               |
+| `maskData`, `maskText`       | 로그 외 용도(예: 감사 로그 저장 전)로 마스킹이 필요할 때 |
 
 ## 로컬에서 로그·흐름 보기 (Grafana)
 
-> **로컬 데모 전용입니다. 통합/운영 환경에는 포함하지 않습니다.** 로거 모듈은 Loki·Tempo 에 의존하지 않으며, OTel 은 기본 비활성이라 Span 을 어디로도 보내지 않습니다.
+> **로컬 데모 전용입니다. 통합/운영 환경에는 포함하지 않습니다.** 로거 모듈은 Loki·Tempo 에 의존하지 않습니다. (Collector 가 없으면 Span 전송만 실패하고 무시됨)
 
-dga-api-comm 저장소의 [observability/](../observability/) 로 Grafana + Loki(로그) + Tempo(흐름) 를 띄워 로그와 요청 흐름을 한 화면에서 확인합니다. (로컬 개발용)
+dga-api-comm 저장소의 [deploy/observability/](../../../../deploy/observability/) 로 Grafana + Loki(로그) + Tempo(흐름) 를 띄워 로그와 요청 흐름을 한 화면에서 확인합니다. (로컬 개발용)
 
 ```bash
 # 1. 관측 환경 실행 (Grafana http://localhost:3001)
-docker compose -f src/comm/logger/observability/docker-compose.yml up -d
+docker compose -f deploy/observability/docker-compose.yml up -d
 
 # 2. 앱 실행 (Span 을 Tempo 로 전송)
-OTEL_ENABLED=true OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 pnpm start:dev
+pnpm start:dev   # OTEL_EXPORTER_OTLP_ENDPOINT 기본값 http://localhost:4318
 
 # 3. 요청 보내기
 curl http://localhost:3000/demo/chain
 curl http://localhost:3000/demo/error
 
 # 종료
-docker compose -f src/comm/logger/observability/docker-compose.yml down
+docker compose -f deploy/observability/docker-compose.yml down
 ```
 
 | 보고 싶은 것          | Grafana 에서                                                                            |
@@ -128,4 +113,4 @@ docker compose -f src/comm/logger/observability/docker-compose.yml down
 - Transaction Log (DB 저장: `transaction`, `gas_bumping`)
 - Access Log (로그인, 인증 성공/실패 이력)
 - 로그 수집기·저장소 (Loki, Tempo, Grafana 등). 통합/운영 환경의 수집 방식은 인프라 정책을 따름. Loki 계열 사용 시 권장 사항만 [integration.md](./integration.md#로그-수집기-연동-참고) 에 정리
-- [observability/](../observability/) 의 Grafana/Loki/Tempo 구성은 로컬 데모 전용
+- [deploy/observability/](../../../../deploy/observability/) 의 Grafana/Loki/Tempo 구성은 로컬 데모 전용

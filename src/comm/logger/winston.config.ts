@@ -1,54 +1,47 @@
-import * as winston from 'winston';
+import { utilities as nestWinstonUtilities } from 'nest-winston';
+import {
+  createLogger,
+  format,
+  type Logform,
+  type Logger,
+  transports,
+} from 'winston';
 import DailyRotateFile from 'winston-daily-rotate-file';
-import { consoleFormat } from './formats/console.format';
-import { jsonLineFormat, standardFormat } from './formats/standard.format';
-import type { LoggerConfig } from './logger.config';
+import type { LoggerConfig } from './logger';
 
-/**
- * 공통 Winston 설정.
- *
- * | 출력        | 포맷            | 위치                                  | 레벨        | 보관                     |
- * |-------------|-----------------|---------------------------------------|-------------|--------------------------|
- * | Console     | Nest 스타일     | stdout                                | LOG_LEVEL   | 런타임 환경              |
- * | Application | JSON Lines      | {LOG_DIR}/application-YYYY-MM-DD.log  | LOG_LEVEL¹  | 14일, 20MB 로테이션, gzip |
- * | Error       | JSON Lines      | {LOG_DIR}/error-YYYY-MM-DD.log        | error       | 30일, 20MB 로테이션, gzip |
- *
- * ¹ 운영: info 이상 / 로컬·테스트: debug 이상
- * ERROR 로그는 Application / Error 두 파일에 동일한 Schema·trace_id 로 기록된다.
- */
-export function createWinstonLogger(config: LoggerConfig): winston.Logger {
-  const rotateDefaults = {
-    dirname: config.dir,
-    datePattern: 'YYYY-MM-DD',
-    utc: true,
-    zippedArchive: true,
-    maxSize: '20m',
-    auditFile: `${config.dir}/.audit/${config.service}.json`,
-    format: jsonLineFormat(),
-  };
+/** 파일 포맷: JSON 한 줄. deterministic: false = 필드 순서 유지 (알파벳 정렬 안 함) */
+export const fileFormat: Logform.Format = format.json({
+  deterministic: false,
+} as Parameters<typeof format.json>[0]);
 
-  return winston.createLogger({
+/** Console + application 파일(14일) + error 파일(30일) */
+export function winstonLoggerConfig(config: LoggerConfig): Logger {
+  return createLogger({
     level: config.level,
-    // 모든 Transport 공통: Schema 정규화 + 마스킹
-    format: standardFormat(),
-    exitOnError: false,
     transports: [
-      new winston.transports.Console({
-        level: config.level,
-        format: consoleFormat(config.service),
+      new transports.Console({
+        format: nestWinstonUtilities.format.nestLike(config.service),
       }),
       new DailyRotateFile({
-        ...rotateDefaults,
-        level: config.level,
+        dirname: config.dir,
         filename: 'application-%DATE%.log',
+        datePattern: 'YYYY-MM-DD',
+        utc: true,
+        zippedArchive: true,
+        maxSize: '20m',
         maxFiles: '14d',
+        format: fileFormat,
       }),
       new DailyRotateFile({
-        ...rotateDefaults,
-        auditFile: `${config.dir}/.audit/${config.service}-error.json`,
         level: 'error',
+        dirname: config.dir,
         filename: 'error-%DATE%.log',
+        datePattern: 'YYYY-MM-DD',
+        utc: true,
+        zippedArchive: true,
+        maxSize: '20m',
         maxFiles: '30d',
+        format: fileFormat,
       }),
     ],
   });

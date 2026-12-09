@@ -14,7 +14,7 @@
 | `data`      | △    | 업무 및 상황 관련 구조화 데이터                                          | JSON Object                                        | 마지막 인자                    |
 | `http`      | △    | HTTP 요청 관련 정보                                                      | JSON Object                                        | 공통 HTTP 미들웨어 / 예외 필터 |
 
-¹ HTTP 요청, `TraceContext.run` / `runWithNewTrace` 안에서 남긴 로그에는 항상 포함됩니다. 서비스 기동 로그처럼 어떤 흐름에도 속하지 않는 로그에는 없습니다. (→ [tracing.md](./tracing.md))
+¹ HTTP 요청(또는 직접 시작한 OTel Span) 안에서 남긴 로그에는 항상 포함됩니다. 서비스 기동 로그처럼 어떤 흐름에도 속하지 않는 로그에는 없습니다. (→ [tracing.md](./tracing.md))
 ² ERROR 레벨에서 예외 객체를 넘긴 경우에만 포함됩니다. HTTP 4xx 는 stack 을 남기지 않습니다.
 
 필드 순서는 위 표 순서로 고정되며, 값이 없는 선택 필드는 출력되지 않습니다. 서비스 구분은 로그 필드가 아니라 수집 단계의 label(컨테이너/Job 이름)로 합니다. (→ [integration.md](./integration.md#로그-수집기-연동-참고))
@@ -31,9 +31,7 @@
 | `duration_ms` | △    | 요청 처리 시간 (ms, 정수)       | `125`               |
 
 - `http` 는 `HttpLogger`(요청 완료), `ExceptionFilter`(4xx/5xx) 가 자동으로 채웁니다. 서비스 코드에서 직접 넣지 않습니다.
-- 하위 필드는 모두 선택입니다. 기본은 전부 기록하며, 서비스별로 `LOG_HTTP_EXCLUDE` 에 지정한 필드는 기록하지 않습니다. (예: `LOG_HTTP_EXCLUDE=remote_ip,query` → [integration.md](./integration.md#5-환경변수))
-  - 전부 제외하면 `http` 필드 자체를 생략합니다.
-  - `status_code`, `duration_ms` 는 장애 분석·응답 시간 모니터링에 쓰이므로 제외하지 않는 것을 권장합니다. (로그 레벨은 이 필드와 무관하게 응답 상태 코드로 결정됩니다)
+- `query` 는 Query Parameter 가 있을 때만 기록합니다. Body 는 기록하지 않습니다.
 - `query` 는 `data` 와 같은 마스킹 정책이 적용됩니다.
 - 프록시/LB 뒤에서는 `remote_ip` 가 프록시 IP 로 찍히지 않도록 `app.set('trust proxy', ...)` 를 설정합니다. (→ [integration.md](./integration.md))
 - **Request Body 전체는 기록하지 않습니다.** 필요한 업무 필드만 골라 `data` 에 기록하세요. (아래 규칙 2)

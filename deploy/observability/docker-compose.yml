@@ -6,10 +6,10 @@
 #   앱 ──logs/application-*.log──► alloy ──► lgtm (Loki)
 #                                              └─ Grafana http://localhost:3001
 #
-# 실행:  docker compose -f src/comm/logger/observability/docker-compose.yml up -d
-# 종료:  docker compose -f src/comm/logger/observability/docker-compose.yml down
+# 실행:  docker compose -f deploy/observability/docker-compose.yml up -d
+# 종료:  docker compose -f deploy/observability/docker-compose.yml down
 #
-# 앱은 OTEL_ENABLED=true OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 로 실행한다. (README 참고)
+# 앱은 기본 설정(OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318)으로 실행하면 된다. (README 참고)
 name: dga-api-comm-observability
 
 services:
@@ -22,11 +22,11 @@ services:
       # Loki(3100) 는 호스트에 열지 않는다. alloy 가 내부 네트워크로 전송
 
   alloy:
-    # 로그 파일 수집기: ../../../../logs/application-*.log 를 읽어 Loki 로 전송
+    # 로그 파일 수집기: ../../logs/application-*.log 를 읽어 Loki 로 전송
     image: grafana/alloy:latest
     command: ['run', '/etc/alloy/config.alloy']
     volumes:
       - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
-      - ../../../../logs:/logs:ro
+      - ../../logs:/logs:ro
     depends_on:
       - lgtm

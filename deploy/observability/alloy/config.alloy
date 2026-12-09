@@ -2,7 +2,7 @@
 // 로그 파일 → Loki 수집 설정 (로컬 개발용)
 //
 // - application-*.log 만 수집한다. error-*.log 는 같은 ERROR 가 중복되므로 제외.
-// - .audit/ 와 *.gz 는 대상 아님 (패턴이 최상위 *.log 만 매칭)
+// - .*-audit.json 과 *.gz 는 대상 아님 (패턴이 최상위 *.log 만 매칭)
 // - label 은 카디널리티가 낮은 값만: service_name, level, context
 // - trace_id / span_id 는 structured metadata 로 (label 로 쓰면 Loki 성능 저하)
 // - service_name 은 앱의 OTel service.name(SERVICE_NAME, 미설정 시 package.json name) 과 같아야

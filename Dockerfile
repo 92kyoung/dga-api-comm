@@ -8,8 +8,8 @@ RUN pnpm build && pnpm prune --prod
 
 FROM node:26-alpine
 WORKDIR /app
-ENV NODE_ENV=production \
-    LOG_DIR=/app/logs
+# 로그 경로는 app_configs LOG_DIR (기본 logs → WORKDIR 기준 /app/logs)
+ENV NODE_ENV=production
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist

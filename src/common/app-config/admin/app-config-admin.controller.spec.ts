@@ -10,6 +10,7 @@ import { ConfigCipher } from '../../crypto/config-cipher';
 import { HttpExceptionFilter } from '../../filters/http-exception.filter';
 import { TransformInterceptor } from '../../interceptors/transform.interceptor';
 import { REDIS_CLIENT, REDIS_SUBSCRIBER } from '../../redis/redis.constants';
+import { AppConfigServiceName } from '../app-config.constants';
 import { AppConfigService } from '../app-config.service';
 import { ConfigSyncService } from '../config-sync.service';
 import { AppConfig } from '../entities/app-config.entity';
@@ -20,25 +21,65 @@ import { AppConfigAdminService } from './app-config-admin.service';
 const ADMIN_KEY = 'admin-secret';
 const ENCRYPTION_KEY = ConfigCipher.generateKey();
 
-/** 메모리 app_configs */
+/** 메모리 app_configs (service + key 로 구분, TypeORM 의 where 조건을 흉내냄) */
 class FakeRepository {
-  rows = new Map<string, AppConfig>();
+  private store = new Map<string, AppConfig>();
 
-  seed(values: Record<string, string | null>): void {
+  private id(service: AppConfigServiceName, key: string): string {
+    return `${service}/${key}`;
+  }
+
+  /** wallet 행만 key → row 로 (기존 테스트 호환) */
+  get rows(): Map<string, AppConfig> {
+    return new Map(
+      [...this.store.values()]
+        .filter((r) => r.service === AppConfigServiceName.WALLET)
+        .map((r) => [r.key, r]),
+    );
+  }
+
+  /** 특정 서비스의 행 조회 */
+  rowOf(service: AppConfigServiceName, key: string): AppConfig | undefined {
+    return this.store.get(this.id(service, key));
+  }
+
+  seed(
+    values: Record<string, string | null>,
+    service: AppConfigServiceName = AppConfigServiceName.WALLET,
+  ): void {
     for (const [key, value] of Object.entries(values)) {
-      this.rows.set(key, this.create({ key, value }));
+      this.store.set(
+        this.id(service, key),
+        this.create({ service, key, value }),
+      );
     }
   }
-  find(): Promise<AppConfig[]> {
-    return Promise.resolve([...this.rows.values()].map((r) => ({ ...r })));
+  find(options?: {
+    where?: { service?: AppConfigServiceName };
+  }): Promise<AppConfig[]> {
+    const service = options?.where?.service;
+    return Promise.resolve(
+      [...this.store.values()]
+        .filter((r) => service === undefined || r.service === service)
+        .map((r) => ({ ...r })),
+    );
   }
-  findOneBy({ key }: { key: string }): Promise<AppConfig | null> {
-    const row = this.rows.get(key);
-    return Promise.resolve(row ? { ...row } : null);
+  findOneBy(where: {
+    service?: AppConfigServiceName;
+    key: string;
+  }): Promise<AppConfig | null> {
+    const match = [...this.store.values()].find(
+      (r) =>
+        r.key === where.key &&
+        (where.service === undefined || r.service === where.service),
+    );
+    return Promise.resolve(match ? { ...match } : null);
   }
   create(partial: Partial<AppConfig>): AppConfig {
     const now = new Date();
     return {
+      // DB 기본값과 같게: service 를 안 주면 'wallet'
+      service: partial.service ?? AppConfigServiceName.WALLET,
       key: partial.key ?? '',
       value: partial.value ?? null,
       description: partial.description ?? null,
@@ -48,7 +89,7 @@ class FakeRepository {
   }
   save(entity: AppConfig): Promise<AppConfig> {
     const saved = { ...entity, updatedAt: new Date() };
-    this.rows.set(entity.key, saved);
+    this.store.set(this.id(entity.service, entity.key), saved);
     return Promise.resolve(saved);
   }
 }
@@ -189,7 +230,6 @@ describe('AppConfigAdminController (HTTP)', () => {
     it('lists RDB and applied values with secrets masked', async () => {
       await start({
         INTERNAL_API_KEY: ADMIN_KEY,
-        MPC_API_KEY: 'real-mpc-key',
         LOG_LEVEL: 'warn',
         UNKNOWN_KEY: 'x',
       });
@@ -200,9 +240,8 @@ describe('AppConfigAdminController (HTTP)', () => {
 
       expect(res.status).toBe(200);
       const text = JSON.stringify(res.body);
-      expect(text).not.toContain('real-mpc-key');
       expect(text).not.toContain(ADMIN_KEY);
-      expect(findItem(res.body, 'MPC_API_KEY')).toMatchObject({
+      expect(findItem(res.body, 'INTERNAL_API_KEY')).toMatchObject({
         rdbValue: '********',
         appliedValue: '********',
         pendingReload: false,
@@ -341,9 +380,9 @@ describe('AppConfigAdminController (HTTP)', () => {
 
   describe('POST /admin/configs/reload', () => {
     it('rejects an invalid RDB edit and keeps the current config', async () => {
-      await start({ INTERNAL_API_KEY: ADMIN_KEY, HTTP_TIMEOUT_MS: '30000' });
+      await start({ INTERNAL_API_KEY: ADMIN_KEY, PORT: '4000' });
       // RDB 를 직접 잘못 수정한 상황
-      repository.seed({ HTTP_TIMEOUT_MS: 'abc' });
+      repository.seed({ PORT: 'abc' });
 
       const reload = await http()
         .post('/admin/configs/reload')
@@ -353,16 +392,16 @@ describe('AppConfigAdminController (HTTP)', () => {
       expect(reload.body).toMatchObject({
         data: {
           ok: false,
-          errors: [{ key: 'HTTP_TIMEOUT_MS', value: 'abc' }],
+          errors: [{ key: 'PORT', value: 'abc' }],
         },
       });
 
       const res = await http()
         .get('/admin/configs')
         .set('x-admin-api-key', ADMIN_KEY);
-      expect(findItem(res.body, 'HTTP_TIMEOUT_MS')).toMatchObject({
+      expect(findItem(res.body, 'PORT')).toMatchObject({
         rdbValue: 'abc',
-        appliedValue: 30000,
+        appliedValue: 4000,
         pendingReload: true,
       });
     });
@@ -393,22 +432,23 @@ describe('AppConfigAdminController (HTTP)', () => {
     it('encrypts a plaintext secret on PUT and applies it after reload', async () => {
       await start({ INTERNAL_API_KEY: ADMIN_KEY }, ENCRYPTION_KEY);
 
-      const res = await put('MPC_API_KEY', { value: 'new-mpc-key' });
+      // 비밀값은 INTERNAL_API_KEY 뿐이므로 같은 관리자 키를 다시 넣는다 (인증이 바뀌지 않도록)
+      const res = await put('INTERNAL_API_KEY', { value: ADMIN_KEY });
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({
         data: {
-          key: 'MPC_API_KEY',
+          key: 'INTERNAL_API_KEY',
           rdbValue: '********',
           encrypted: true,
           pendingReload: true,
         },
       });
-      expect(JSON.stringify(res.body)).not.toContain('new-mpc-key');
+      expect(JSON.stringify(res.body)).not.toContain(ADMIN_KEY);
 
       // RDB 에는 ENC 로 저장
-      const stored = repository.rows.get('MPC_API_KEY')?.value ?? '';
+      const stored = repository.rows.get('INTERNAL_API_KEY')?.value ?? '';
       expect(stored).toMatch(/^ENC\(v1:/);
-      expect(cipher.decrypt(stored)).toBe('new-mpc-key');
+      expect(cipher.decrypt(stored)).toBe(ADMIN_KEY);
 
       await http()
         .post('/admin/configs/reload')
@@ -417,12 +457,12 @@ describe('AppConfigAdminController (HTTP)', () => {
       // Redis 캐시에도 ENC 그대로 (평문 없음)
       const cache = [...redis.store.values()].join('');
       expect(cache).toContain(stored);
-      expect(cache).not.toContain('new-mpc-key');
+      expect(cache).not.toContain(ADMIN_KEY);
 
       const list = await http()
         .get('/admin/configs')
         .set('x-admin-api-key', ADMIN_KEY);
-      expect(findItem(list.body, 'MPC_API_KEY')).toMatchObject({
+      expect(findItem(list.body, 'INTERNAL_API_KEY')).toMatchObject({
         rdbValue: '********',
         appliedValue: '********',
         encrypted: true,
@@ -433,19 +473,20 @@ describe('AppConfigAdminController (HTTP)', () => {
     it('stores a valid ENC(...) as is and rejects one this server cannot decrypt', async () => {
       await start({ INTERNAL_API_KEY: ADMIN_KEY }, ENCRYPTION_KEY);
 
-      const enc = cipher.encrypt('hsm-key');
-      expect((await put('SINGLE_HSM_API_KEY', { value: enc })).status).toBe(
-        200,
-      );
-      expect(repository.rows.get('SINGLE_HSM_API_KEY')?.value).toBe(enc);
-
       const otherKey = ConfigCipher.fromKey(ConfigCipher.generateKey());
-      const bad = await put('MPC_API_KEY', {
+      const bad = await put('INTERNAL_API_KEY', {
         value: otherKey.encrypt('x'),
       });
       expect(bad.status).toBe(400);
       expect(JSON.stringify(bad.body)).toContain('decryption failed');
-      expect(repository.rows.has('MPC_API_KEY')).toBe(false);
+      // 거부되면 기존 값 유지
+      expect(repository.rows.get('INTERNAL_API_KEY')?.value).toBe(ADMIN_KEY);
+
+      const enc = cipher.encrypt(ADMIN_KEY);
+      expect((await put('INTERNAL_API_KEY', { value: enc })).status).toBe(
+        200,
+      );
+      expect(repository.rows.get('INTERNAL_API_KEY')?.value).toBe(enc);
     });
 
     it('rejects ENC(...) on non-secret keys', async () => {
@@ -461,7 +502,7 @@ describe('AppConfigAdminController (HTTP)', () => {
     it('rejects secret PUT when CONFIG_ENCRYPTION_KEY is not set', async () => {
       await start({ INTERNAL_API_KEY: ADMIN_KEY });
 
-      const res = await put('MPC_API_KEY', { value: 'plain' });
+      const res = await put('INTERNAL_API_KEY', { value: ADMIN_KEY });
       expect(res.status).toBe(400);
       expect(JSON.stringify(res.body)).toContain(
         'CONFIG_ENCRYPTION_KEY is not set',
@@ -490,7 +531,7 @@ describe('AppConfigAdminController (HTTP)', () => {
       await start({ INTERNAL_API_KEY: ADMIN_KEY }, ENCRYPTION_KEY);
       const otherKey = ConfigCipher.fromKey(ConfigCipher.generateKey());
       // SQL 로 다른 키의 ENC 를 넣은 상황
-      repository.seed({ MPC_API_KEY: otherKey.encrypt('x') });
+      repository.seed({ INTERNAL_API_KEY: otherKey.encrypt(ADMIN_KEY) });
 
       const reload = await http()
         .post('/admin/configs/reload')
@@ -498,9 +539,73 @@ describe('AppConfigAdminController (HTTP)', () => {
       expect(reload.body).toMatchObject({
         data: {
           ok: false,
-          errors: [{ key: 'MPC_API_KEY', value: '********' }],
+          errors: [{ key: 'INTERNAL_API_KEY', value: '********' }],
         },
       });
+    });
+  });
+
+  describe('shared app_configs (tx-manager rows)', () => {
+    const TX = AppConfigServiceName.TX_MANAGER;
+
+    it('ignores tx-manager rows with the same keys when loading and listing', async () => {
+      // wallet 기동 후 같은 테이블에 tx-manager 행이 추가된 상황
+      await start({
+        INTERNAL_API_KEY: ADMIN_KEY,
+        PORT: '4000',
+        LOG_LEVEL: 'info',
+      });
+      repository.seed(
+        { PORT: '9999', LOG_LEVEL: 'debug', TX_ONLY_KEY: 'x' },
+        TX,
+      );
+
+      // 재로딩해도 tx-manager 값은 반영되지 않음 (변경 없음, 오류 없음)
+      const reload = await http()
+        .post('/admin/configs/reload')
+        .set('x-admin-api-key', ADMIN_KEY);
+      expect(reload.body).toMatchObject({
+        data: { ok: true, changedKeys: [], ignoredKeys: [] },
+      });
+
+      const res = await http()
+        .get('/admin/configs')
+        .set('x-admin-api-key', ADMIN_KEY);
+      expect(findItem(res.body, 'PORT')).toMatchObject({
+        rdbValue: '4000',
+        appliedValue: 4000,
+        pendingReload: false,
+      });
+      expect(findItem(res.body, 'LOG_LEVEL')).toMatchObject({
+        rdbValue: 'info',
+        appliedValue: 'info',
+      });
+      // tx-manager 전용 키는 목록에 나오지 않음
+      expect(findItem(res.body, 'TX_ONLY_KEY')).toBeUndefined();
+    });
+
+    it('PUT updates only the wallet row, never the tx-manager row with the same key', async () => {
+      await start({ INTERNAL_API_KEY: ADMIN_KEY, LOG_LEVEL: 'info' });
+      repository.seed({ LOG_LEVEL: 'warn', LOG_DIR: 'tx-logs' }, TX);
+      const put = (key: string, value: string) =>
+        http()
+          .put(`/admin/configs/${key}`)
+          .set('x-admin-api-key', ADMIN_KEY)
+          .send({ value });
+
+      // 기존 wallet 행 수정
+      expect((await put('LOG_LEVEL', 'debug')).status).toBe(200);
+      expect(
+        repository.rowOf(AppConfigServiceName.WALLET, 'LOG_LEVEL')?.value,
+      ).toBe('debug');
+      expect(repository.rowOf(TX, 'LOG_LEVEL')?.value).toBe('warn');
+
+      // wallet 에 없고 tx-manager 에만 있는 키 → wallet 행을 새로 만듦
+      expect((await put('LOG_DIR', 'wallet-logs')).status).toBe(200);
+      expect(
+        repository.rowOf(AppConfigServiceName.WALLET, 'LOG_DIR')?.value,
+      ).toBe('wallet-logs');
+      expect(repository.rowOf(TX, 'LOG_DIR')?.value).toBe('tx-logs');
     });
   });
 });

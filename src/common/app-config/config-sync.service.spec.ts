@@ -153,7 +153,7 @@ describe('ConfigSyncService', () => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation();
     jest.spyOn(Logger.prototype, 'warn').mockImplementation();
     hub = new FakeRedisHub();
-    db.rows = { LOG_LEVEL: 'info', HTTP_TIMEOUT_MS: '30000' };
+    db.rows = { LOG_LEVEL: 'info', OTEL_TRACES_EXPORTER: 'none' };
   });
 
   afterEach(() => {
@@ -235,18 +235,18 @@ describe('ConfigSyncService', () => {
 
     // B 가 구독을 놓친 상황 (끊겨 있던 동안 알림 유실)
     b.subscriber.channels.clear();
-    db.rows.HTTP_TIMEOUT_MS = '10000';
+    db.rows.OTEL_TRACES_EXPORTER = 'otlp';
     await a.sync.reload();
     await flush();
-    expect(b.config.get('HTTP_TIMEOUT_MS')).toBe(30000);
+    expect(b.config.get('OTEL_TRACES_EXPORTER')).toBe('none');
 
     // B 재연결 → 캐시 버전 비교로 따라잡기 + 재구독
     b.client.emit('ready');
     b.subscriber.emit('ready');
     await flush();
 
-    expect(b.config.get('HTTP_TIMEOUT_MS')).toBe(10000);
-    expect(b.changes).toEqual([['HTTP_TIMEOUT_MS']]);
+    expect(b.config.get('OTEL_TRACES_EXPORTER')).toBe('otlp');
+    expect(b.changes).toEqual([['OTEL_TRACES_EXPORTER']]);
     expect(b.subscriber.channels.size).toBe(1);
   });
 

@@ -34,7 +34,7 @@ export class DemoLoggerController {
     return { status: 'ok' };
   }
 
-  /** 마스킹 확인: digest/signature/publicKey 는 부분 마스킹, privateKey 등은 [REDACTED] */
+  /** 마스킹 확인: digest/signature/publicKey 는 부분 마스킹, privateKey 등은 ******** */
   @Post('demo/sign')
   sign(@Body() body: SignRequest & Record<string, unknown>) {
     if (!body?.keyId) throw new BadRequestException('keyId is required');
@@ -47,7 +47,10 @@ export class DemoLoggerController {
     this.logger.info('Calling downstream service', {
       target: 'demo/downstream',
     });
-    const url = `${req.protocol}://${req.get('host')}/demo/downstream`;
+    // DEMO_DOWNSTREAM_URL 이 있으면 다른 서비스(컨테이너)를, 없으면 자기 자신을 호출
+    const base =
+      process.env.DEMO_DOWNSTREAM_URL ?? `${req.protocol}://${req.get('host')}`;
+    const url = `${base}/demo/downstream`;
     const { data } = await firstValueFrom(
       this.http.get<{ receivedTraceId?: string }>(url),
     );

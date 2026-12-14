@@ -9,11 +9,8 @@ import { trace } from '@opentelemetry/api';
 import { STATUS_CODES } from 'node:http';
 import type { Request, Response } from 'express';
 import { ApiErrorResponseDto } from '../dto/api-response.dto';
-import {
-  buildHttpLogInfo,
-  emitHttpLog,
-  markErrorLogged,
-} from '../logger/logger';
+import { buildHttpLogInfo, markErrorLogged } from '../logger/http-log.middleware';
+import { emitHttpLog } from '../logger/logger';
 
 const CONTEXT = 'ExceptionFilter';
 

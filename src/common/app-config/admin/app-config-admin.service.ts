@@ -6,6 +6,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfigCipher, isEncryptedValue } from '../../crypto/config-cipher';
+import { APP_CONFIG_SERVICE } from '../app-config.constants';
 import { AppConfigService, ConfigSource } from '../app-config.service';
 import { ConfigSyncService } from '../config-sync.service';
 import { ConfigReloadResult } from '../config-reload.result';
@@ -69,11 +70,12 @@ export interface AdminConfigUpdateResult {
  *
  * - 조회: RDB 원본 값과 적용 중인 값을 나란히 보여 줍니다. 비밀값은 마스킹합니다.
  * - 수정: RDB 값만 바꿉니다. 재로딩 전까지 서비스에는 반영되지 않습니다.
- *   비밀값(MPC_API_KEY, SINGLE_HSM_API_KEY, INTERNAL_API_KEY)은 RDB 에 항상 ENC(...) 로 저장합니다.
+ *   비밀값(정의의 secret: true, 현재 INTERNAL_API_KEY)은 RDB 에 항상 ENC(...) 로 저장합니다.
  *   - 평문을 보내면 서버가 CONFIG_ENCRYPTION_KEY 로 암호화해서 저장 (키가 없으면 400)
  *   - ENC(...) 를 보내면 이 서버의 키로 복호화되는지 확인한 뒤 그대로 저장
  *   비밀값이 아닌 키에 ENC(...) 를 보내면 400
  * - 재로딩: ConfigSyncService.reload() 로 검증 → Redis 갱신 → 다른 인스턴스 전파
+ * - 조회·수정 모두 service = 'wallet' 행만 다룹니다. (app_configs 는 tx-manager 와 공유)
  */
 @Injectable()
 export class AppConfigAdminService {
@@ -86,7 +88,10 @@ export class AppConfigAdminService {
   ) {}
 
   async list(): Promise<AdminConfigList> {
-    const entities = await this.repository.find();
+    // 이 서비스(wallet) 행만 조회 (tx-manager 행은 보이지 않음)
+    const entities = await this.repository.find({
+      where: { service: APP_CONFIG_SERVICE },
+    });
     const byKey = new Map(entities.map((e) => [e.key, e]));
 
     const rows: RawConfigRows = {};
@@ -172,8 +177,13 @@ export class AppConfigAdminService {
     const stored =
       encryptOnSave && value !== null ? this.cipher.encrypt(value) : value;
 
-    const existing = await this.repository.findOneBy({ key });
-    const entity = existing ?? this.repository.create({ key });
+    // 이 서비스(wallet) 행만 수정·생성 (같은 키의 tx-manager 행은 건드리지 않음)
+    const existing = await this.repository.findOneBy({
+      service: APP_CONFIG_SERVICE,
+      key,
+    });
+    const entity =
+      existing ?? this.repository.create({ service: APP_CONFIG_SERVICE, key });
     entity.value = stored;
     if (dto.description !== undefined) {
       entity.description = dto.description;

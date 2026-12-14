@@ -8,6 +8,7 @@ import {
 } from 'winston';
 import DailyRotateFile from 'winston-daily-rotate-file';
 import type { LoggerConfig } from './logger';
+import { getLogPolicy } from './log-policy';
 
 /** 파일 포맷: JSON 한 줄. deterministic: false = 필드 순서 유지 (알파벳 정렬 안 함) */
 export const fileFormat: Logform.Format = format.json({
@@ -19,8 +20,9 @@ const omitService = format((info) => {
   return info;
 });
 
-/** Console + application 파일(14일) + error 파일(30일)*/
+/** Console + application 파일 + error 파일 (보관 기간은 로그 정책, 기본 14일 / 30일) */
 export function winstonLoggerConfig(config: LoggerConfig): Logger {
+  const { retention } = getLogPolicy();
   const console = new transports.Console({
     format: format.combine(
       omitService(),
@@ -44,7 +46,7 @@ export function winstonLoggerConfig(config: LoggerConfig): Logger {
         utc: true,
         zippedArchive: true,
         maxSize: '20m',
-        maxFiles: '14d',
+        maxFiles: `${retention.applicationDays}d`,
         format: fileFormat,
       }),
       new DailyRotateFile({
@@ -55,7 +57,7 @@ export function winstonLoggerConfig(config: LoggerConfig): Logger {
         utc: true,
         zippedArchive: true,
         maxSize: '20m',
-        maxFiles: '30d',
+        maxFiles: `${retention.errorDays}d`,
         format: fileFormat,
       }),
     ],

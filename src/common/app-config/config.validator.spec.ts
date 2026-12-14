@@ -26,17 +26,14 @@ describe('validateConfigs', () => {
       PORT: 4000,
       GLOBAL_PREFIX: 'v3/wallet',
       LOG_LEVEL: 'info',
+      LOG_DIR: 'logs',
       REDIS_KEY_PREFIX: 'wallet:',
-      MPC_NODE_URL: 'http://127.0.0.1:9001',
-      MPC_API_KEY: 'test-api-key',
-      SINGLE_HSM_API_KEY: '',
-      CIRCUIT_BREAKER_ENABLED: true,
-      CIRCUIT_BREAKER_FAILURE_THRESHOLD: 20,
-      CIRCUIT_BREAKER_VOLUME_THRESHOLD: 20,
-      CIRCUIT_BREAKER_ERROR_THRESHOLD_PERCENT: 75,
-      CIRCUIT_BREAKER_RESET_TIMEOUT_MS: 5000,
-      HTTP_TIMEOUT_MS: 30000,
+      OTEL_TRACES_EXPORTER: 'none',
+      OTEL_METRICS_EXPORTER: 'none',
+      OTEL_LOGS_EXPORTER: 'none',
     });
+    // 기본값이 없는 키는 미설정으로 남는다
+    expect(result.values).not.toHaveProperty('OTEL_EXPORTER_OTLP_ENDPOINT');
   });
 
   it('keeps INTERNAL_API_KEY and optional signer URLs unset when empty', () => {
@@ -60,44 +57,49 @@ describe('validateConfigs', () => {
     expect(result.values.LOG_LEVEL).toBe('info');
   });
 
-  it('converts types (number, boolean) and trims whitespace', () => {
+  it('converts types (number, url, enum) and trims whitespace', () => {
     const result = validateConfigs({
       PORT: ' 4100 ',
-      CIRCUIT_BREAKER_ENABLED: 'FALSE',
-      HTTP_TIMEOUT_MS: '10000',
+      OTEL_EXPORTER_OTLP_ENDPOINT: ' http://otel-collector:4317 ',
+      OTEL_TRACES_EXPORTER: ' otlp ',
     });
 
     expect(result.ok).toBe(true);
     expect(result.values.PORT).toBe(4100);
-    expect(result.values.CIRCUIT_BREAKER_ENABLED).toBe(false);
-    expect(result.values.HTTP_TIMEOUT_MS).toBe(10000);
+    expect(result.values.OTEL_EXPORTER_OTLP_ENDPOINT).toBe(
+      'http://otel-collector:4317',
+    );
+    expect(result.values.OTEL_TRACES_EXPORTER).toBe('otlp');
   });
 
   it('collects every type error instead of stopping at the first', () => {
     const result = validateConfigs({
       PORT: 'abc',
-      HTTP_TIMEOUT_MS: '1.5',
-      CIRCUIT_BREAKER_ERROR_THRESHOLD_PERCENT: '150',
       LOG_LEVEL: 'trace',
-      CIRCUIT_BREAKER_ENABLED: 'yes',
-      MPC_NODE_URL: 'not-a-url',
-      SINGLE_HSM_URL: 'ftp://hsm:21',
+      OTEL_TRACES_EXPORTER: 'jaeger',
+      WEB3SIGNER_URL: 'not-a-url',
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'ftp://collector:21',
     });
 
     expect(result.ok).toBe(false);
     expect(result.errors.map((e) => e.key).sort()).toEqual(
       [
-        'CIRCUIT_BREAKER_ENABLED',
-        'CIRCUIT_BREAKER_ERROR_THRESHOLD_PERCENT',
-        'HTTP_TIMEOUT_MS',
         'LOG_LEVEL',
-        'MPC_NODE_URL',
+        'OTEL_EXPORTER_OTLP_ENDPOINT',
+        'OTEL_TRACES_EXPORTER',
         'PORT',
-        'SINGLE_HSM_URL',
+        'WEB3SIGNER_URL',
       ].sort(),
     );
     // 오류 난 키에는 기본값을 채우지 않는다 (호출자가 재로딩을 거부해야 하므로)
     expect(result.values).not.toHaveProperty('PORT');
+  });
+
+  it('rejects non-integer PORT', () => {
+    const result = validateConfigs({ PORT: '40.5' });
+
+    expect(result.ok).toBe(false);
+    expect(result.errors[0]).toMatchObject({ key: 'PORT', value: '40.5' });
   });
 
   it('rejects out-of-range PORT', () => {
@@ -136,41 +138,40 @@ describe('validateConfigs (encrypted secrets)', () => {
 
   it('decrypts ENC(...) secrets into values and reports them as encrypted', () => {
     const result = validateConfigs(
-      {
-        MPC_API_KEY: cipher.encrypt('real-mpc-key'),
-        INTERNAL_API_KEY: ` ${cipher.encrypt('admin-key')} `,
-        SINGLE_HSM_API_KEY: 'plain-hsm-key',
-      },
+      { INTERNAL_API_KEY: ` ${cipher.encrypt('admin-key')} ` },
       cipher,
     );
 
     expect(result.ok).toBe(true);
-    expect(result.values.MPC_API_KEY).toBe('real-mpc-key');
     expect(result.values.INTERNAL_API_KEY).toBe('admin-key');
+    expect(result.encryptedKeys).toEqual(['INTERNAL_API_KEY']);
+
     // 평문도 계속 허용 (이행 기간)
-    expect(result.values.SINGLE_HSM_API_KEY).toBe('plain-hsm-key');
-    expect(result.encryptedKeys).toEqual(['INTERNAL_API_KEY', 'MPC_API_KEY']);
+    const plain = validateConfigs({ INTERNAL_API_KEY: 'plain-key' }, cipher);
+    expect(plain.ok).toBe(true);
+    expect(plain.values.INTERNAL_API_KEY).toBe('plain-key');
+    expect(plain.encryptedKeys).toEqual([]);
   });
 
   it('fails when the key is missing or wrong, with the value masked', () => {
-    const enc = cipher.encrypt('real-mpc-key');
+    const enc = cipher.encrypt('admin-key');
 
-    const noKey = validateConfigs({ MPC_API_KEY: enc });
+    const noKey = validateConfigs({ INTERNAL_API_KEY: enc });
     expect(noKey.ok).toBe(false);
     expect(noKey.errors).toEqual([
       {
-        key: 'MPC_API_KEY',
+        key: 'INTERNAL_API_KEY',
         value: '********',
         reason: 'CONFIG_ENCRYPTION_KEY is not set, cannot decrypt config value',
       },
     ]);
-    // 오류 난 비밀값에는 기본값(test-api-key)을 채우지 않는다
-    expect(noKey.values).not.toHaveProperty('MPC_API_KEY');
+    // 오류 난 비밀값은 값을 채우지 않는다
+    expect(noKey.values).not.toHaveProperty('INTERNAL_API_KEY');
 
     const other = ConfigCipher.fromKey(ConfigCipher.generateKey());
-    const wrongKey = validateConfigs({ MPC_API_KEY: enc }, other);
+    const wrongKey = validateConfigs({ INTERNAL_API_KEY: enc }, other);
     expect(wrongKey.errors[0]).toMatchObject({
-      key: 'MPC_API_KEY',
+      key: 'INTERNAL_API_KEY',
       value: '********',
     });
     expect(wrongKey.errors[0].reason).toMatch(/^decryption failed/);
@@ -191,21 +192,21 @@ describe('validateConfigs (encrypted secrets)', () => {
 
   it('treats an encrypted empty value as unset', () => {
     const result = validateConfigs(
-      { SINGLE_HSM_API_KEY: cipher.encrypt('') },
+      { INTERNAL_API_KEY: cipher.encrypt('') },
       cipher,
     );
 
     expect(result.ok).toBe(true);
-    expect(result.values.SINGLE_HSM_API_KEY).toBe('');
+    // INTERNAL_API_KEY 는 기본값이 없으므로 미설정으로 남는다
+    expect(result.values).not.toHaveProperty('INTERNAL_API_KEY');
   });
 });
 
 describe('config definitions', () => {
   it('marks secrets', () => {
     expect(isSecretConfigKey('INTERNAL_API_KEY')).toBe(true);
-    expect(isSecretConfigKey('MPC_API_KEY')).toBe(true);
-    expect(isSecretConfigKey('SINGLE_HSM_API_KEY')).toBe(true);
-    expect(isSecretConfigKey('MPC_NODE_URL')).toBe(false);
+    expect(isSecretConfigKey('WEB3SIGNER_URL')).toBe(false);
+    expect(isSecretConfigKey('OTEL_EXPORTER_OTLP_ENDPOINT')).toBe(false);
   });
 
   it('classifies effects', () => {
@@ -218,19 +219,25 @@ describe('config definitions', () => {
     expect(getConfigDefinition('LOG_LEVEL')?.effect).toBe(
       ConfigEffect.LOG_LEVEL,
     );
-    expect(getConfigDefinition('HTTP_TIMEOUT_MS')?.effect).toBe(
-      ConfigEffect.CIRCUIT_BREAKER,
+    expect(getConfigDefinition('LOG_DIR')?.effect).toBe(
+      ConfigEffect.RESTART_REQUIRED,
     );
-    expect(getConfigDefinition('MPC_NODE_URL')?.effect).toBe(
-      ConfigEffect.KEY_ID_CACHE,
-    );
-    expect(getConfigDefinition('SINGLE_HSM_URL')?.effect).toBe(
-      ConfigEffect.KEY_ID_CACHE,
-    );
+    for (const key of [
+      'OTEL_EXPORTER_OTLP_ENDPOINT',
+      'OTEL_TRACES_EXPORTER',
+      'OTEL_METRICS_EXPORTER',
+      'OTEL_LOGS_EXPORTER',
+    ]) {
+      expect(getConfigDefinition(key)?.effect).toBe(ConfigEffect.OTEL);
+    }
   });
 
   it('does not define DB/Redis connection keys or NODE_ENV', () => {
     for (const key of [
+      'DB_HOST',
+      'DB_PASSWORD',
+      'REDIS_HOST',
+      'REDIS_PASSWORD',
       'DB_URL',
       'REDIS_URL',
       'DB_HOST',

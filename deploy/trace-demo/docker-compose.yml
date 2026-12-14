@@ -1,0 +1,30 @@
+# ⚠️ 로컬 데모 전용. 서비스 간 trace_id 전파 확인용 (service-a → service-b)
+#
+#   curl ─► service-a(:3000) /demo/chain ──HttpService(traceparent 자동 첨부)──► service-b /demo/downstream
+#
+# 실행:  docker compose -f deploy/trace-demo/docker-compose.yml up -d --build
+# 호출:  curl -i http://localhost:3000/demo/chain
+# 로그:  docker compose -f deploy/trace-demo/docker-compose.yml logs
+# 종료:  docker compose -f deploy/trace-demo/docker-compose.yml down
+name: dga-trace-demo
+
+x-app: &app
+  build:
+    context: ../..
+  image: dga-api-comm:trace-demo
+  # Collector 없이 실행: app_configs OTEL_TRACES_EXPORTER 기본값 none → 전송 안 함 (trace_id 생성·전파·로그 기록은 그대로)
+
+services:
+  service-a:
+    <<: *app
+    ports:
+      - '127.0.0.1:3000:3000'
+    environment:
+      DEMO_DOWNSTREAM_URL: http://service-b:3000
+    depends_on:
+      - service-b
+
+  service-b:
+    <<: *app
+    ports:
+      - '127.0.0.1:3002:3000'

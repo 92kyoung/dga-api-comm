@@ -2,14 +2,14 @@
 #
 # 로컬 관측 환경: 로그(Loki) + 흐름(Tempo) 을 Grafana 한 화면에서 확인
 #
-#   앱 ──OTLP(Span)──────────────────► lgtm (Tempo)
+#   앱 ──OTLP gRPC(Span)─────────────► lgtm (Tempo)
 #   앱 ──logs/application-*.log──► alloy ──► lgtm (Loki)
 #                                              └─ Grafana http://localhost:3001
 #
 # 실행:  docker compose -f deploy/observability/docker-compose.yml up -d
 # 종료:  docker compose -f deploy/observability/docker-compose.yml down
 #
-# 앱은 기본 설정(OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318)으로 실행하면 된다. (README 참고)
+# 앱의 app_configs 에 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317, OTEL_TRACES_EXPORTER=otlp 를 등록하고 실행한다. (README 참고)
 name: dga-api-comm-observability
 
 services:
@@ -18,7 +18,7 @@ services:
     image: grafana/otel-lgtm:latest
     ports:
       - '127.0.0.1:3001:3000' # Grafana (3000 은 앱이 사용)
-      - '127.0.0.1:4318:4318' # OTLP/HTTP 수신 (앱 → Span)
+      - '127.0.0.1:4317:4317' # OTLP gRPC 수신 (앱 → Span·메트릭·로그)
       # Loki(3100) 는 호스트에 열지 않는다. alloy 가 내부 네트워크로 전송
 
   alloy:

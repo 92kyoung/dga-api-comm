@@ -111,19 +111,15 @@ describe('AppConfigService.reload', () => {
     const { service, state } = await createLoadedService({
       PORT: '4000',
       GLOBAL_PREFIX: 'v3/wallet',
-      HTTP_TIMEOUT_MS: '30000',
+      LOG_LEVEL: 'info',
     });
 
     state.rows.PORT = '4100';
     state.rows.GLOBAL_PREFIX = 'v4/wallet';
-    state.rows.HTTP_TIMEOUT_MS = '10000';
+    state.rows.LOG_LEVEL = 'debug';
     const result = await service.reload();
 
-    expect(result.changedKeys).toEqual([
-      'GLOBAL_PREFIX',
-      'HTTP_TIMEOUT_MS',
-      'PORT',
-    ]);
+    expect(result.changedKeys).toEqual(['GLOBAL_PREFIX', 'LOG_LEVEL', 'PORT']);
     expect(result.restartRequiredKeys).toEqual(['GLOBAL_PREFIX', 'PORT']);
   });
 
@@ -146,16 +142,16 @@ describe('AppConfigService.reload', () => {
   it('treats removed rows and emptied values as changes (falls back to default)', async () => {
     const { service, state } = await createLoadedService({
       WEB3SIGNER_URL: 'http://10.0.0.1:9000',
-      HTTP_TIMEOUT_MS: '10000',
+      LOG_LEVEL: 'debug',
     });
 
     delete state.rows.WEB3SIGNER_URL;
-    state.rows.HTTP_TIMEOUT_MS = '';
+    state.rows.LOG_LEVEL = '';
     const result = await service.reload();
 
-    expect(result.changedKeys).toEqual(['HTTP_TIMEOUT_MS', 'WEB3SIGNER_URL']);
+    expect(result.changedKeys).toEqual(['LOG_LEVEL', 'WEB3SIGNER_URL']);
     expect(service.get('WEB3SIGNER_URL')).toBeUndefined();
-    expect(service.get('HTTP_TIMEOUT_MS')).toBe(30000);
+    expect(service.get('LOG_LEVEL')).toBe('info');
   });
 
   it('applies to this instance even when Redis is down (cachePropagated=false)', async () => {

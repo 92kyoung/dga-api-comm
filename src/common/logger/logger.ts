@@ -1,17 +1,27 @@
 /** 공통 로거. 자세한 설명은 docs/ 참고 */
 import * as path from 'node:path';
 import type { LoggerService } from '@nestjs/common';
-import { isSpanContextValid, trace } from '@opentelemetry/api';
-import type { Request } from 'express';
+import {
+  type Attributes,
+  isSpanContextValid,
+  logs,
+  SeverityNumber,
+  trace,
+} from '@opentelemetry/api';
 import type * as winston from 'winston';
-import { CONFIG_DEFINITIONS } from '../app-config/config.definitions';
 import {
   type ErrorField,
   isErrorLike,
   maskData,
   maskText,
   toErrorField,
-} from './utils/masking';
+} from './log-masking';
+import {
+  getLogPolicy,
+  type LogPolicy,
+  resolveLogPolicy,
+  setLogPolicy,
+} from './log-policy';
 import { SERVICE_NAME } from '../utils/service-name';
 import { winstonLoggerConfig } from './winston.config';
 
@@ -29,6 +39,10 @@ export interface LoggerConfig {
   files?: boolean;
 }
 
+/** 기본 레벨·경로 (app_configs LOG_LEVEL, LOG_DIR 기본값과 같게 유지) */
+const DEFAULT_LOG_LEVEL: LogLevel = 'info';
+const DEFAULT_LOG_DIR = 'logs';
+
 /**
  * 기동 직후 기본 설정 (app_configs 기본값과 같음). 환경변수는 읽지 않는다.
  * AppConfigService 로드 후 LoggerModule 이 app_configs 의 LOG_LEVEL, LOG_DIR 로 맞춘다.
@@ -37,8 +51,8 @@ export interface LoggerConfig {
 export function loadLoggerConfig(): LoggerConfig {
   return {
     service: SERVICE_NAME,
-    level: toLogLevel(String(CONFIG_DEFINITIONS.LOG_LEVEL.default)),
-    dir: path.resolve(String(CONFIG_DEFINITIONS.LOG_DIR.default)),
+    level: DEFAULT_LOG_LEVEL,
+    dir: path.resolve(DEFAULT_LOG_DIR),
     // Jest 실행 중에는 실제 logs/ 에 쓰지 않는다 (테스트 로그가 운영 로그와 섞이지 않게)
     files: process.env.JEST_WORKER_ID === undefined,
   };
@@ -64,8 +78,10 @@ export function toLogLevel(value: string | undefined): LogLevel {
 }
 
 // ===========================================================================
-// 2. http 필드
+// 2. Root logger (프로세스당 1개)
 // ===========================================================================
+
+export type LogData = Record<string, unknown>;
 
 /** 로그의 `http` 필드 */
 export interface HttpLogInfo {
@@ -77,83 +93,8 @@ export interface HttpLogInfo {
   duration_ms?: number;
 }
 
-const startTimes = new WeakMap<Request, bigint>();
-
-/**
- * 요청 시작 시각 기록 (duration_ms 계산용).
- */
-export function markRequestStart(req: Request): boolean {
-  if (startTimes.has(req)) return false;
-  startTimes.set(req, process.hrtime.bigint());
-  return true;
-}
-
-const errorLogged = new WeakSet<Request>();
-
-/** 예외 필터가 이 요청의 에러 로그를 남겼음을 표시 (요청 완료 로그를 생략하게) */
-export function markErrorLogged(req: Request): void {
-  errorLogged.add(req);
-}
-
-/** 예외 필터가 이 요청의 에러 로그를 이미 남겼는지 */
-export function isErrorLogged(req: Request): boolean {
-  return errorLogged.has(req);
-}
-
-function remoteIp(req: Request): string {
-  const ip = req.ip ?? req.socket?.remoteAddress ?? '';
-  return ip.startsWith('::ffff:') ? ip.slice(7) : ip;
-}
-
-/** 요청 정보로 `http` 필드를 만든다 */
-export function buildHttpLogInfo(
-  req: Request,
-  statusCode: number,
-): HttpLogInfo {
-  const query = req.query as Record<string, unknown> | undefined;
-  const start = startTimes.get(req);
-  return {
-    // TODO 필요한 경우 활성화
-    // remote_ip: remoteIp(req), 
-    method: req.method,
-    path: req.originalUrl.split('?')[0],
-    ...(query && Object.keys(query).length > 0 ? { query: { ...query } } : {}),
-    status_code: statusCode,
-    duration_ms:
-      start === undefined
-        ? 0
-        : Math.round(Number(process.hrtime.bigint() - start) / 1e6),
-  };
-}
-
-// ===========================================================================
-// 3. Root logger (프로세스당 1개)
-// ===========================================================================
-
-export type LogData = Record<string, unknown>;
-
 let rootLogger: winston.Logger | undefined;
 let loggerConfig: LoggerConfig | undefined;
-
-/** main.ts 에서 앱 생성 전에 1회 호출 */
-export function setupLogger(): void {
-  const config = getLoggerConfig();
-  const logger = new AppLogger('Process');
-
-  process.on('unhandledRejection', (reason) => {
-    logger.error('Unhandled promise rejection', reason);
-  });
-  process.on('uncaughtException', (err) => {
-    logger.error('Uncaught exception', err);
-    void closeLogger().finally(() => process.exit(1));
-  });
-
-  new AppLogger('LoggerConfig').info('Logger initialized', {
-    service: config.service,
-    level: config.level,
-    dir: config.dir,
-  });
-}
 
 /** Root logger 생성 (테스트에서도 사용) */
 export function initLogger(
@@ -230,10 +171,11 @@ interface LogEntry extends ErrorLogOptions {
 }
 
 /** entry → `error` 필드. 예외도 stack 도 없으면 undefined */
-function buildErrorField(entry: LogEntry): ErrorField | undefined {
-  // TODO const withStack = !entry.omitStack;
-  const withStack = false; // stack 임시 비활성화
-  let field: ErrorField;
+function buildErrorField(entry: LogEntry): Partial<ErrorField> | undefined {
+  // 기록할 필드는 로그 정책(error.fields)을 따른다. stack 은 4xx(omitStack)에는 남기지 않는다
+  const fields = getLogPolicy().error.fields;
+  const withStack = fields.includes('stack') && !entry.omitStack;
+  let field: Partial<ErrorField>;
 
   if (entry.error !== undefined) {
     field = toErrorField(entry.error, withStack);
@@ -251,7 +193,11 @@ function buildErrorField(entry: LogEntry): ErrorField | undefined {
 
   if (entry.errorMessage) field.message = maskText(entry.errorMessage);
   if (entry.errorCode) field.code = entry.errorCode;
-  return field;
+
+  for (const key of Object.keys(field) as (keyof ErrorField)[]) {
+    if (!fields.includes(key)) delete field[key];
+  }
+  return Object.keys(field).length > 0 ? field : undefined;
 }
 
 /** 모든 로그가 거치는 곳. 공통 Schema 로 만들고 마스킹한다 */
@@ -284,6 +230,32 @@ function emit(entry: LogEntry): void {
   }
 
   logger.log(record as winston.LogEntry);
+  emitOtelLog(record);
+}
+
+const OTEL_SEVERITY: Record<LogLevel, SeverityNumber> = {
+  error: SeverityNumber.ERROR,
+  warn: SeverityNumber.WARN,
+  info: SeverityNumber.INFO,
+  debug: SeverityNumber.DEBUG,
+};
+
+/**
+ * 마스킹을 마친 로그를 OTel Logs API 로 넘긴다.
+ */
+function emitOtelLog(record: Record<string, unknown>): void {
+  const level = record.level as LogLevel;
+  const attributes: Attributes = { context: record.context };
+  for (const key of ['data', 'error', 'http'] as const) {
+    if (record[key] !== undefined) attributes[key] = record[key];
+  }
+  logs.getLogger(String(record.service)).emit({
+    timestamp: new Date(record.timestamp as string),
+    severityNumber: OTEL_SEVERITY[level],
+    severityText: level.toUpperCase(),
+    body: record.message,
+    attributes,
+  });
 }
 
 /** `http` 필드를 포함한 로그 (미들웨어·예외 필터 전용) */
@@ -298,7 +270,7 @@ export function emitHttpLog(
 }
 
 // ===========================================================================
-// 4. AppLogger: 서비스 코드에서 사용하는 로거
+// 3. AppLogger: 서비스 코드에서 사용하는 로거
 // ===========================================================================
 
 /**
@@ -322,8 +294,9 @@ export class AppLogger {
     this.info(message, data);
   }
 
-  warn(message: string, data?: LogData): void {
-    emit({ level: 'warn', context: this.context, message, data });
+  /** 처리했지만 알아야 할 오류는 error 로 넘긴다 (`error` 필드로 기록) */
+  warn(message: string, data?: LogData, error?: unknown): void {
+    emit({ level: 'warn', context: this.context, message, data, error });
   }
 
   /** error 자리에 Error 가 아닌 객체만 넘기면 data 로 취급한다 */
@@ -347,7 +320,7 @@ export class AppLogger {
 }
 
 // ===========================================================================
-// 5. NestLoggerAdapter: Nest 내부 로그를 공통 Schema 로
+// 4. NestLoggerAdapter: Nest 내부 로그를 공통 Schema 로
 // ===========================================================================
 
 const looksLikeStack = (v: unknown): v is string =>
@@ -389,4 +362,40 @@ export class NestLoggerAdapter implements LoggerService {
       stack,
     });
   }
+}
+
+// ===========================================================================
+// 5. 초기화: main.ts 에서 앱 생성 전에 1회 호출
+// ===========================================================================
+
+export interface SetupLoggerOptions {
+  policy?: LogPolicy;
+}
+
+/**
+ * 정책 적용 → Root logger 생성 → 프로세스 예외 처리 등록.
+ * 정책이 잘못되면 여기서 오류를 던진다 (기동 실패).
+ */
+export function setupLogger(options: SetupLoggerOptions = {}): void {
+  setLogPolicy(resolveLogPolicy(options.policy));
+  // 보관 기간 등 Transport 설정이 정책을 따르도록 새로 만든다
+  const config = loggerConfig ?? loadLoggerConfig();
+  initLogger(config);
+  const logger = new AppLogger('Process');
+
+  process.on('unhandledRejection', (reason) => {
+    logger.error('Unhandled promise rejection', reason);
+  });
+  process.on('uncaughtException', (err) => {
+    logger.error('Uncaught exception', err);
+    void closeLogger().finally(() => process.exit(1));
+  });
+
+  new AppLogger('LoggerConfig').info('Logger initialized', {
+    service: config.service,
+    level: config.level,
+    dir: config.dir,
+    // 기본 정책과 다르게 지정한 항목 (감사 추적용)
+    ...(options.policy ? { policyOverrides: options.policy } : {}),
+  });
 }

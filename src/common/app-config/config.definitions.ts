@@ -21,10 +21,8 @@ export enum ConfigEffect {
   RESTART_REQUIRED = 'RESTART_REQUIRED',
   /** Winston 로거 레벨 즉시 변경 */
   LOG_LEVEL = 'LOG_LEVEL',
-  /** 서킷 브레이커 재생성 (CLOSED 로 시작) */
-  CIRCUIT_BREAKER = 'CIRCUIT_BREAKER',
-  /** MPC/HSM 어댑터의 EOA→keyId 캐시 비움 */
-  KEY_ID_CACHE = 'KEY_ID_CACHE',
+  /** OpenTelemetry 전송 대상·내부 로그 레벨 즉시 변경 */
+  OTEL = 'OTEL',
 }
 
 export interface ConfigKeyDefinition {
@@ -53,6 +51,9 @@ export const LOG_LEVELS = [
   'debug',
   'silly',
 ] as const;
+
+/** OTel 신호별 전송 방식. otlp = 전송, none = 전송 안 함 */
+export const OTEL_EXPORTERS = ['otlp', 'none'] as const;
 
 /** WEB3SIGNER_URL_<chainId> (숫자 chainId) 패턴 키 */
 export const WEB3SIGNER_CHAIN_URL_PATTERN = /^WEB3SIGNER_URL_\d+$/;
@@ -89,7 +90,7 @@ export const CONFIG_DEFINITIONS: Readonly<Record<string, ConfigKeyDefinition>> =
       effect: ConfigEffect.RESTART_REQUIRED,
     },
 
-    // Redis (접속 정보는 REDIS_URL, 여기서는 키 접두사만)
+    // Redis (접속 정보는 .env 의 REDIS_*, 여기서는 키 접두사만)
     REDIS_KEY_PREFIX: {
       type: 'string',
       default: 'wallet:',
@@ -100,73 +101,34 @@ export const CONFIG_DEFINITIONS: Readonly<Record<string, ConfigKeyDefinition>> =
     WEB3SIGNER_URL: { type: 'url', effect: ConfigEffect.NONE },
     WEB3SIGNER_URL_ETH: { type: 'url', effect: ConfigEffect.NONE },
     WEB3SIGNER_URL_POLYGON: { type: 'url', effect: ConfigEffect.NONE },
-    MPC_NODE_URL: {
-      type: 'url',
-      default: 'http://127.0.0.1:9001',
-      effect: ConfigEffect.KEY_ID_CACHE,
-    },
-    MPC_API_KEY: {
-      type: 'string',
-      default: 'test-api-key',
-      secret: true,
-      effect: ConfigEffect.NONE,
-    },
-    SINGLE_HSM_URL: {
-      type: 'url',
-      default: 'http://single-hsm-kms-http.app.svc.cluster.local:3100',
-      effect: ConfigEffect.KEY_ID_CACHE,
-    },
-    SINGLE_HSM_API_KEY: {
-      type: 'string',
-      default: '',
-      secret: true,
-      effect: ConfigEffect.NONE,
-    },
-
-    // Circuit Breaker & Resilience
-    CIRCUIT_BREAKER_ENABLED: {
-      type: 'boolean',
-      default: true,
-      effect: ConfigEffect.CIRCUIT_BREAKER,
-    },
-    CIRCUIT_BREAKER_FAILURE_THRESHOLD: {
-      type: 'number',
-      default: 20,
-      min: 1,
-      effect: ConfigEffect.CIRCUIT_BREAKER,
-    },
-    CIRCUIT_BREAKER_VOLUME_THRESHOLD: {
-      type: 'number',
-      default: 20,
-      min: 1,
-      effect: ConfigEffect.CIRCUIT_BREAKER,
-    },
-    CIRCUIT_BREAKER_ERROR_THRESHOLD_PERCENT: {
-      type: 'number',
-      default: 75,
-      min: 1,
-      max: 100,
-      effect: ConfigEffect.CIRCUIT_BREAKER,
-    },
-    CIRCUIT_BREAKER_RESET_TIMEOUT_MS: {
-      type: 'number',
-      default: 5000,
-      min: 1,
-      effect: ConfigEffect.CIRCUIT_BREAKER,
-    },
-    // 서명기 HTTP 타임아웃 + 브레이커 timeout 으로도 쓰이므로 브레이커 재생성 대상
-    HTTP_TIMEOUT_MS: {
-      type: 'number',
-      default: 30000,
-      min: 1,
-      effect: ConfigEffect.CIRCUIT_BREAKER,
-    },
-
+   
     // Security (기본값 없음: 미등록 시 어드민 API 503)
     INTERNAL_API_KEY: {
       type: 'string',
       secret: true,
       effect: ConfigEffect.NONE,
+    },
+
+    // OTel Collector 주소 (OTLP gRPC. 예: http://otel-collector:4317). 비어 있으면 OTel 기본값 (http://localhost:4317)
+    OTEL_EXPORTER_OTLP_ENDPOINT: { type: 'url', effect: ConfigEffect.OTEL },
+    // 신호별 전송 여부 (otlp | none)
+    OTEL_TRACES_EXPORTER: {
+      type: 'enum',
+      allowed: OTEL_EXPORTERS,
+      default: 'none',
+      effect: ConfigEffect.OTEL,
+    },
+    OTEL_METRICS_EXPORTER: {
+      type: 'enum',
+      allowed: OTEL_EXPORTERS,
+      default: 'none',
+      effect: ConfigEffect.OTEL,
+    },
+    OTEL_LOGS_EXPORTER: {
+      type: 'enum',
+      allowed: OTEL_EXPORTERS,
+      default: 'none',
+      effect: ConfigEffect.OTEL,
     },
   };
 

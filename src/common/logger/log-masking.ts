@@ -3,74 +3,84 @@
  *   - maskText : 문자열(message, stack)에서 패턴으로 찾아 가림
  *   - maskData : 객체(data, http)를 필드명 기준으로 가림. 원본은 바꾸지 않는다
  */
-
-import { SECRET_MASK } from '../../app-config/config.definitions';
+import {
+  getLogPolicy,
+  normalizeKey,
+  type ResolvedLogPolicy,
+} from './log-policy';
 
 // ===========================================================================
-// 1. 정책
+// 1. 고정 값 (키워드·마스크 문자열 등 정책 값은 log-policy.ts)
 // ===========================================================================
 
-/** 가린 값. app_configs 비밀값·접속 URL 마스킹과 같은 문자열을 쓴다 */
-export const REDACTED = SECRET_MASK;
-
-/** 기록 금지: 필드명에 포함되면 값 전체를 REDACTED(********) 로 */
-export const REDACT_KEYWORDS: readonly string[] = [
-  // Private Key, Seed, Mnemonic, MPC Key Share
-  'privatekey',
-  'seed',
-  'mnemonic',
-  'keyshare',
-  // API Key, x-api-key, Authorization
-  'apikey',
-  'authorization',
-  'accesstoken',
-  'refreshtoken',
-  'cookie',
-  // DB/Redis 비밀번호, Secret
-  'password',
-  'passwd',
-  'secret',
-];
-
-/** 부분 마스킹: 필드명이 이걸로 끝나면 앞 10자 + 길이만 남김 */
-export const MASK_KEYWORDS: readonly string[] = [
-  'signature',
-  'signedtx',
-  'signedtransaction',
-  'rawtx',
-  'rawtransaction',
-  'publickey',
-  'pubkey',
-  'digest',
-];
-
-export const MASK_VISIBLE_LENGTH = 10;
 export const MASK_MAX_DEPTH = 10;
-
-/**
- * 문자열 안의 민감 필드명 (privateKey=..., apiKey: ...)
- * 맨 앞 (?<![\w-]) 는 긴 문자열에서 느려지지 않게 하는 성능용
- */
-export const SENSITIVE_NAME_PATTERN = String.raw`(?<![\w-])[\w-]*(?:private[-_]?key|seed|mnemonic|key[-_]?share|api[-_]?key|authorization|access[-_]?token|refresh[-_]?token|password|passwd|secret)[\w-]*`;
 
 /** 이 길이 이상의 hex 는 서명/공개키로 보고 부분 마스킹 (64자 tx hash 는 남김) */
 export const LONG_HEX_MIN_LENGTH = 128;
 
 // ===========================================================================
-// 2. 처리
+// 2. 정책 → 매칭 규칙 (정책이 바뀔 때만 다시 만든다)
+// ===========================================================================
+
+/** 'privateKey' / 'private_key' → 'private[-_]?key' (문자열 패턴용) */
+function keywordToPattern(keyword: string): string {
+  return keyword
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+    .map((w) => w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[-_]?');
+}
+
+interface CompiledMasking {
+  mask: string;
+  visibleLength: number;
+  redact: string[];
+  partial: string[];
+  keyValueRegex: RegExp;
+}
+
+let compiledFor: ResolvedLogPolicy | undefined;
+let compiledMasking: CompiledMasking | undefined;
+
+function compiled(): CompiledMasking {
+  const policy = getLogPolicy();
+  if (compiledFor === policy && compiledMasking) return compiledMasking;
+
+  const { masking } = policy;
+  // 문자열 안의 민감 필드명 (privateKey=..., apiKey: ...)
+  // 맨 앞 (?<![\w-]) 는 긴 문자열에서 느려지지 않게 하는 성능용
+  const namePattern = String.raw`(?<![\w-])[\w-]*(?:${masking.redactKeywords
+    .map(keywordToPattern)
+    .join('|')})[\w-]*`;
+
+  compiledFor = policy;
+  compiledMasking = {
+    mask: masking.mask,
+    visibleLength: masking.visibleLength,
+    redact: masking.redactKeywords.map(normalizeKey),
+    partial: masking.partialKeywords.map(normalizeKey),
+    // privateKey=xxx, "apiKey":"xxx", password: 'xxx' → 값만 가림
+    keyValueRegex: new RegExp(
+      String.raw`(${namePattern}\\?["']?\s*[:=]\s*)(\\"[^"]*?\\"|"[^"]*"|'[^']*'|[^\s"'\\,;&}\]]+)`,
+      'gi',
+    ),
+  };
+  return compiledMasking;
+}
+
+// ===========================================================================
+// 3. 처리
 // ===========================================================================
 
 export type KeyPolicy = 'redact' | 'mask' | 'keep';
 
-/** privateKey / private_key / PRIVATE-KEY → 'privatekey' */
-const normalizeKey = (key: string): string =>
-  key.toLowerCase().replace(/[-_\s]/g, '');
-
 /** 필드명 → 처리 방식. 기록 금지 > 부분 마스킹 > 그대로 */
 export function getKeyPolicy(key: string): KeyPolicy {
+  const { redact, partial } = compiled();
   const k = normalizeKey(key);
-  if (REDACT_KEYWORDS.some((t) => k.includes(t))) return 'redact';
-  if (MASK_KEYWORDS.some((t) => k.endsWith(t) || k.endsWith(`${t}s`))) {
+  if (redact.some((t) => k.includes(t))) return 'redact';
+  if (partial.some((t) => k.endsWith(t) || k.endsWith(`${t}s`))) {
     return 'mask';
   }
   return 'keep';
@@ -78,10 +88,11 @@ export function getKeyPolicy(key: string): KeyPolicy {
 
 /** '0x1b2c3d4e5f...' → '0x1b2c3d4e...(len=132)', 짧은 값 → '[MASKED](len=6)' */
 export function maskPartial(value: string): string {
-  if (value.length <= MASK_VISIBLE_LENGTH) {
+  const { visibleLength } = compiled();
+  if (value.length <= visibleLength) {
     return `[MASKED](len=${value.length})`;
   }
-  return `${value.slice(0, MASK_VISIBLE_LENGTH)}...(len=${value.length})`;
+  return `${value.slice(0, visibleLength)}...(len=${value.length})`;
 }
 
 // --- 문자열 마스킹 ---
@@ -92,12 +103,6 @@ const URL_PASSWORD_REGEX = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)[^\s@/]+@/gi;
 /** 'Bearer xxx' → 'Bearer ********' */
 const AUTH_SCHEME_REGEX = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
 
-/** privateKey=xxx, "apiKey":"xxx", password: 'xxx' → 값만 ******** */
-const KEY_VALUE_REGEX = new RegExp(
-  String.raw`(${SENSITIVE_NAME_PATTERN}\\?["']?\s*[:=]\s*)(\\"[^"]*?\\"|"[^"]*"|'[^']*'|[^\s"'\\,;&}\]]+)`,
-  'gi',
-);
-
 /** 128자 이상 hex → 부분 마스킹 */
 const LONG_HEX_REGEX = new RegExp(
   String.raw`\b(?:0x)?[0-9a-fA-F]{${LONG_HEX_MIN_LENGTH},}\b`,
@@ -107,22 +112,20 @@ const LONG_HEX_REGEX = new RegExp(
 /** 문자열 안의 민감정보를 마스킹 */
 export function maskText(text: string): string {
   if (!text) return text;
+  const { mask, keyValueRegex } = compiled();
   return (
     text
-      .replace(
-        URL_PASSWORD_REGEX,
-        (_m, prefix: string) => `${prefix}${REDACTED}@`,
-      )
+      .replace(URL_PASSWORD_REGEX, (_m, prefix: string) => `${prefix}${mask}@`)
       .replace(
         AUTH_SCHEME_REGEX,
-        (_m, scheme: string) => `${scheme} ${REDACTED}`,
+        (_m, scheme: string) => `${scheme} ${mask}`,
       )
       // 원래 따옴표 형태를 유지해야 JSON 문자열이 깨지지 않는다
-      .replace(KEY_VALUE_REGEX, (_m, prefix: string, value: string) => {
-        if (value.startsWith('\\"')) return `${prefix}\\"${REDACTED}\\"`;
-        if (value.startsWith('"')) return `${prefix}"${REDACTED}"`;
-        if (value.startsWith("'")) return `${prefix}'${REDACTED}'`;
-        return `${prefix}${REDACTED}`;
+      .replace(keyValueRegex, (_m, prefix: string, value: string) => {
+        if (value.startsWith('\\"')) return `${prefix}\\"${mask}\\"`;
+        if (value.startsWith('"')) return `${prefix}"${mask}"`;
+        if (value.startsWith("'")) return `${prefix}'${mask}'`;
+        return `${prefix}${mask}`;
       })
       .replace(LONG_HEX_REGEX, (m) => maskPartial(m))
   );
@@ -257,7 +260,7 @@ export function maskData(
     for (const [key, v] of entries) {
       const policy = getKeyPolicy(key);
       if (policy === 'redact') {
-        out[key] = REDACTED;
+        out[key] = compiled().mask;
       } else if (policy === 'mask' || mode === 'mask') {
         out[key] = maskData(v, depth + 1, ancestors, 'mask');
       } else {

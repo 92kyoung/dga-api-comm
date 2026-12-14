@@ -2,7 +2,10 @@ import { Logger } from '@nestjs/common';
 import Redis from 'ioredis';
 import { Repository } from 'typeorm';
 import { AppConfigService } from './app-config.service';
-import { CONFIG_SNAPSHOT_REDIS_KEY } from './app-config.constants';
+import {
+  AppConfigServiceName,
+  CONFIG_SNAPSHOT_REDIS_KEY,
+} from './app-config.constants';
 import { AppConfig } from './entities/app-config.entity';
 
 type Rows = Record<string, string | null>;
@@ -69,7 +72,7 @@ describe('AppConfigService.load', () => {
   });
 
   it('loads from RDB on cache miss and caches it in Redis without TTL', async () => {
-    const repository = createRepository({ PORT: '4200', MPC_API_KEY: 'k' });
+    const repository = createRepository({ PORT: '4200', LOG_LEVEL: 'warn' });
     const redis = createRedis(null);
     const service = createService(repository, redis);
 
@@ -89,7 +92,7 @@ describe('AppConfigService.load', () => {
     expect(args).toEqual(['NX']); // EX/PX 없음 = TTL 없음
     expect(JSON.parse(payload)).toEqual({
       version: service.getVersion(),
-      rows: { PORT: '4200', MPC_API_KEY: 'k' },
+      rows: { PORT: '4200', LOG_LEVEL: 'warn' },
     });
   });
 
@@ -164,15 +167,18 @@ describe('AppConfigService.get', () => {
   it('returns typed values with defaults, undefined for unset keys', async () => {
     const service = createService(
       createRepository({
-        CIRCUIT_BREAKER_ENABLED: 'false',
+        PORT: '4100',
+        OTEL_TRACES_EXPORTER: 'otlp',
         INTERNAL_API_KEY: '',
       }),
       createRedis(null),
     );
     await service.load();
 
-    expect(service.get<boolean>('CIRCUIT_BREAKER_ENABLED')).toBe(false);
-    expect(service.get<number>('HTTP_TIMEOUT_MS')).toBe(30000);
+    expect(service.get<number>('PORT')).toBe(4100);
+    expect(service.get<string>('OTEL_TRACES_EXPORTER')).toBe('otlp');
+    expect(service.get<string>('OTEL_METRICS_EXPORTER')).toBe('none');
+    expect(service.get('OTEL_EXPORTER_OTLP_ENDPOINT')).toBeUndefined();
     expect(service.get('INTERNAL_API_KEY')).toBeUndefined();
     expect(service.get('UNKNOWN_KEY')).toBeUndefined();
   });
@@ -181,5 +187,53 @@ describe('AppConfigService.get', () => {
     const service = createService(createRepository({}), createRedis(null));
 
     expect(() => service.get('PORT')).toThrow(/not loaded/);
+  });
+});
+
+describe('AppConfigService shared table (service column)', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('reads only service = wallet rows from RDB', async () => {
+    const all = [
+      { service: AppConfigServiceName.WALLET, key: 'PORT', value: '4100' },
+      { service: AppConfigServiceName.TX_MANAGER, key: 'PORT', value: '9999' },
+      { service: AppConfigServiceName.TX_MANAGER, key: 'TX_ONLY', value: 'x' },
+    ];
+    const repository = {
+      // TypeORM 처럼 where.service 로 거름
+      find: jest.fn(
+        (options?: { where?: { service?: AppConfigServiceName } }) =>
+          Promise.resolve(
+            all.filter(
+              (r) =>
+                !options?.where?.service || r.service === options.where.service,
+            ),
+          ),
+      ),
+    };
+    const redis = createRedis(null);
+    const service = new AppConfigService(
+      repository as unknown as Repository<AppConfig>,
+      redis as unknown as Redis,
+    );
+
+    await service.load();
+
+    expect(repository.find).toHaveBeenCalledWith({
+      where: { service: AppConfigServiceName.WALLET },
+    });
+    expect(service.get('PORT')).toBe(4100);
+    expect(service.get('TX_ONLY')).toBeUndefined();
+    // Redis 캐시에도 wallet 행만 기록
+    const [, written] = redis.set.mock.calls[0] as [string, string];
+    const cached = JSON.parse(written) as { rows: Record<string, string> };
+    expect(cached.rows).toEqual({ PORT: '4100' });
   });
 });

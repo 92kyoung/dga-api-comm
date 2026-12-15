@@ -20,7 +20,7 @@ import {
 import { UpdateAppConfigDto } from './dto/update-app-config.dto';
 
 /**
- * [AppConfigAdminController] 런타임 설정 어드민 API (/v3/wallet/admin/configs)
+ * [AppConfigAdminController] 런타임 설정 어드민 API (/admin/configs)
  *
  * 모든 요청은 x-admin-api-key 헤더가 INTERNAL_API_KEY 와 같아야 합니다.
  * INTERNAL_API_KEY 가 등록되지 않았으면 503 을 반환합니다.

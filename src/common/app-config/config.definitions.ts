@@ -75,7 +75,7 @@ export const CONFIG_DEFINITIONS: Readonly<Record<string, ConfigKeyDefinition>> =
     },
     GLOBAL_PREFIX: {
       type: 'string',
-      default: 'v3/wallet',
+      default: 'v3/dga-comm',
       effect: ConfigEffect.RESTART_REQUIRED,
     },
     LOG_LEVEL: {
@@ -93,7 +93,7 @@ export const CONFIG_DEFINITIONS: Readonly<Record<string, ConfigKeyDefinition>> =
     // Redis (접속 정보는 .env 의 REDIS_*, 여기서는 키 접두사만)
     REDIS_KEY_PREFIX: {
       type: 'string',
-      default: 'wallet:',
+      default: 'dga_comm:',
       effect: ConfigEffect.RESTART_REQUIRED,
     },
 

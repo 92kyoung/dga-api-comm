@@ -75,7 +75,7 @@ export interface AdminConfigUpdateResult {
  *   - ENC(...) 를 보내면 이 서버의 키로 복호화되는지 확인한 뒤 그대로 저장
  *   비밀값이 아닌 키에 ENC(...) 를 보내면 400
  * - 재로딩: ConfigSyncService.reload() 로 검증 → Redis 갱신 → 다른 인스턴스 전파
- * - 조회·수정 모두 service = 'wallet' 행만 다룹니다. (app_configs 는 tx-manager 와 공유)
+ * - 조회·수정 모두 service = 'dga_comm' 행만 다룹니다. (다른 서비스 행은 건드리지 않음)
  */
 @Injectable()
 export class AppConfigAdminService {
@@ -88,7 +88,7 @@ export class AppConfigAdminService {
   ) {}
 
   async list(): Promise<AdminConfigList> {
-    // 이 서비스(wallet) 행만 조회 (tx-manager 행은 보이지 않음)
+    // 이 서비스(dga_comm) 행만 조회 (다른 서비스 행은 보이지 않음)
     const entities = await this.repository.find({
       where: { service: APP_CONFIG_SERVICE },
     });
@@ -177,7 +177,7 @@ export class AppConfigAdminService {
     const stored =
       encryptOnSave && value !== null ? this.cipher.encrypt(value) : value;
 
-    // 이 서비스(wallet) 행만 수정·생성 (같은 키의 tx-manager 행은 건드리지 않음)
+    // 이 서비스(dga_comm) 행만 수정·생성 (같은 키의 다른 서비스 행은 건드리지 않음)
     const existing = await this.repository.findOneBy({
       service: APP_CONFIG_SERVICE,
       key,

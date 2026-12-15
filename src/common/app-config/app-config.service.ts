@@ -67,7 +67,7 @@ interface ConfigSnapshot {
  *   RDB 에서 읽었으면 Redis 에 TTL 없이 다시 캐싱합니다. Redis 장애 시에는 RDB 만으로 기동합니다.
  * - 런타임: get() 은 메모리 스냅샷만 동기적으로 읽습니다. 요청마다 Redis/RDB 를 조회하지 않습니다.
  * - RDB 를 직접 수정해도 재로딩(reload) 전까지는 반영되지 않습니다.
- * - app_configs 는 다른 서비스(tx-manager)와 공유하므로 service = 'wallet' 행만 읽습니다.
+ * - app_configs 는 다른 서비스와 공유할 수 있으므로 service = 'dga_comm' 행만 읽습니다.
  * - 비밀값이 ENC(...) 면 검증 단계에서 cipher(CONFIG_ENCRYPTION_KEY)로 복호화합니다.
  *   RDB·Redis 캐시(rows)에는 ENC 그대로 두고, 평문은 메모리 스냅샷(values)에만 둡니다.
  *   복호화에 실패하면 검증 오류와 같이 처리합니다. (기동 중단 / 재로딩 거부)
@@ -372,7 +372,7 @@ export class AppConfigService {
     }
   }
 
-  /** app_configs 에서 이 서비스(wallet) 행만 읽습니다. (tx-manager 등 다른 서비스 행은 제외) */
+  /** app_configs 에서 이 서비스(dga_comm) 행만 읽습니다. (다른 서비스 행은 제외) */
   private async readRdb(): Promise<RawConfigRows> {
     const entities = await this.repository.find({
       where: { service: APP_CONFIG_SERVICE },

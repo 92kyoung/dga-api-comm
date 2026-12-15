@@ -8,6 +8,9 @@ import {
 } from './app-config.constants';
 import { AppConfig } from './entities/app-config.entity';
 
+/** 같은 테이블을 쓰는 다른 서비스 (enum 에 없으므로 문자열로) */
+const OTHER_SERVICE = 'wallet' as AppConfigServiceName;
+
 type Rows = Record<string, string | null>;
 
 function createRepository(rows: Rows) {
@@ -200,11 +203,11 @@ describe('AppConfigService shared table (service column)', () => {
     jest.restoreAllMocks();
   });
 
-  it('reads only service = wallet rows from RDB', async () => {
+  it('reads only service = dga_comm rows from RDB', async () => {
     const all = [
-      { service: AppConfigServiceName.WALLET, key: 'PORT', value: '4100' },
-      { service: AppConfigServiceName.TX_MANAGER, key: 'PORT', value: '9999' },
-      { service: AppConfigServiceName.TX_MANAGER, key: 'TX_ONLY', value: 'x' },
+      { service: AppConfigServiceName.DGA_COMM, key: 'PORT', value: '4100' },
+      { service: OTHER_SERVICE, key: 'PORT', value: '9999' },
+      { service: OTHER_SERVICE, key: 'TX_ONLY', value: 'x' },
     ];
     const repository = {
       // TypeORM 처럼 where.service 로 거름
@@ -227,11 +230,11 @@ describe('AppConfigService shared table (service column)', () => {
     await service.load();
 
     expect(repository.find).toHaveBeenCalledWith({
-      where: { service: AppConfigServiceName.WALLET },
+      where: { service: AppConfigServiceName.DGA_COMM },
     });
     expect(service.get('PORT')).toBe(4100);
     expect(service.get('TX_ONLY')).toBeUndefined();
-    // Redis 캐시에도 wallet 행만 기록
+    // Redis 캐시에도 dga_comm 행만 기록
     const [, written] = redis.set.mock.calls[0] as [string, string];
     const cached = JSON.parse(written) as { rows: Record<string, string> };
     expect(cached.rows).toEqual({ PORT: '4100' });

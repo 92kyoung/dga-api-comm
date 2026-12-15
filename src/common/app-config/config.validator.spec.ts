@@ -24,10 +24,10 @@ describe('validateConfigs', () => {
     expect(result.ok).toBe(true);
     expect(result.values).toMatchObject({
       PORT: 4000,
-      GLOBAL_PREFIX: 'v3/wallet',
+      GLOBAL_PREFIX: 'v3/dga-comm',
       LOG_LEVEL: 'info',
       LOG_DIR: 'logs',
-      REDIS_KEY_PREFIX: 'wallet:',
+      REDIS_KEY_PREFIX: 'dga_comm:',
       OTEL_TRACES_EXPORTER: 'none',
       OTEL_METRICS_EXPORTER: 'none',
       OTEL_LOGS_EXPORTER: 'none',

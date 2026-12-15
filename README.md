@@ -15,7 +15,9 @@ DGA API 서비스(wallet, tx-manager, mpc, single-hsm 등)의 **공통 표준 �
 
 ```bash
 pnpm install
-pnpm start:dev        # PORT 환경변수 (기본 3000)
+# .env: DB_URL=postgres://user:pass@host:port/db[?synchronize=true], REDIS_URL=redis://:pass@host:port, PORT (기본 3000)
+# DB 최초 1회: scripts/app_configs.sql 실행 (INTERNAL_API_KEY 는 실제 키로 교체)
+pnpm start:dev
 
 pnpm test       # 단위 테스트 (각 표준 폴더의 *.spec.ts)
 ```

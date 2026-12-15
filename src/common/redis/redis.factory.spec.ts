@@ -69,7 +69,7 @@ describe('createRedisClient', () => {
       enableOfflineQueue: false,
       maxRetriesPerRequest: 1,
       connectTimeout: 3000,
-      connectionName: 'wallet-client',
+      connectionName: 'dga_comm-client',
     });
   });
 

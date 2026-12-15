@@ -29,11 +29,11 @@ class FakeRepository {
     return `${service}/${key}`;
   }
 
-  /** wallet 행만 key → row 로 (기존 테스트 호환) */
+  /** 이 서비스(dga_comm) 행만 key → row 로 */
   get rows(): Map<string, AppConfig> {
     return new Map(
       [...this.store.values()]
-        .filter((r) => r.service === AppConfigServiceName.WALLET)
+        .filter((r) => r.service === AppConfigServiceName.DGA_COMM)
         .map((r) => [r.key, r]),
     );
   }
@@ -45,7 +45,7 @@ class FakeRepository {
 
   seed(
     values: Record<string, string | null>,
-    service: AppConfigServiceName = AppConfigServiceName.WALLET,
+    service: AppConfigServiceName = AppConfigServiceName.DGA_COMM,
   ): void {
     for (const [key, value] of Object.entries(values)) {
       this.store.set(
@@ -78,8 +78,8 @@ class FakeRepository {
   create(partial: Partial<AppConfig>): AppConfig {
     const now = new Date();
     return {
-      // DB 기본값과 같게: service 를 안 주면 'wallet'
-      service: partial.service ?? AppConfigServiceName.WALLET,
+      // DB 기본값과 같게: service 를 안 주면 'dga_comm'
+      service: partial.service ?? AppConfigServiceName.DGA_COMM,
       key: partial.key ?? '',
       value: partial.value ?? null,
       description: partial.description ?? null,
@@ -545,11 +545,11 @@ describe('AppConfigAdminController (HTTP)', () => {
     });
   });
 
-  describe('shared app_configs (tx-manager rows)', () => {
-    const TX = AppConfigServiceName.TX_MANAGER;
+  describe('shared app_configs (wallet rows)', () => {
+    const TX = AppConfigServiceName.WALLET;
 
-    it('ignores tx-manager rows with the same keys when loading and listing', async () => {
-      // wallet 기동 후 같은 테이블에 tx-manager 행이 추가된 상황
+    it('ignores other service rows with the same keys when loading and listing', async () => {
+      // 기동 후 같은 테이블에 다른 서비스 행이 추가된 상황
       await start({
         INTERNAL_API_KEY: ADMIN_KEY,
         PORT: '4000',
@@ -560,7 +560,7 @@ describe('AppConfigAdminController (HTTP)', () => {
         TX,
       );
 
-      // 재로딩해도 tx-manager 값은 반영되지 않음 (변경 없음, 오류 없음)
+      // 재로딩해도 다른 서비스 값은 반영되지 않음 (변경 없음, 오류 없음)
       const reload = await http()
         .post('/admin/configs/reload')
         .set('x-admin-api-key', ADMIN_KEY);
@@ -580,32 +580,32 @@ describe('AppConfigAdminController (HTTP)', () => {
         rdbValue: 'info',
         appliedValue: 'info',
       });
-      // tx-manager 전용 키는 목록에 나오지 않음
+      // 다른 서비스 전용 키는 목록에 나오지 않음
       expect(findItem(res.body, 'TX_ONLY_KEY')).toBeUndefined();
     });
 
-    it('PUT updates only the wallet row, never the tx-manager row with the same key', async () => {
+    it('PUT updates only the dga_comm row, never the other service row with the same key', async () => {
       await start({ INTERNAL_API_KEY: ADMIN_KEY, LOG_LEVEL: 'info' });
-      repository.seed({ LOG_LEVEL: 'warn', LOG_DIR: 'tx-logs' }, TX);
+      repository.seed({ LOG_LEVEL: 'warn', LOG_DIR: 'other-logs' }, TX);
       const put = (key: string, value: string) =>
         http()
           .put(`/admin/configs/${key}`)
           .set('x-admin-api-key', ADMIN_KEY)
           .send({ value });
 
-      // 기존 wallet 행 수정
+      // 기존 dga_comm 행 수정
       expect((await put('LOG_LEVEL', 'debug')).status).toBe(200);
       expect(
-        repository.rowOf(AppConfigServiceName.WALLET, 'LOG_LEVEL')?.value,
+        repository.rowOf(AppConfigServiceName.DGA_COMM, 'LOG_LEVEL')?.value,
       ).toBe('debug');
       expect(repository.rowOf(TX, 'LOG_LEVEL')?.value).toBe('warn');
 
-      // wallet 에 없고 tx-manager 에만 있는 키 → wallet 행을 새로 만듦
-      expect((await put('LOG_DIR', 'wallet-logs')).status).toBe(200);
+      // dga_comm 에 없고 다른 서비스에만 있는 키 → dga_comm 행을 새로 만듦
+      expect((await put('LOG_DIR', 'comm-logs')).status).toBe(200);
       expect(
-        repository.rowOf(AppConfigServiceName.WALLET, 'LOG_DIR')?.value,
-      ).toBe('wallet-logs');
-      expect(repository.rowOf(TX, 'LOG_DIR')?.value).toBe('tx-logs');
+        repository.rowOf(AppConfigServiceName.DGA_COMM, 'LOG_DIR')?.value,
+      ).toBe('comm-logs');
+      expect(repository.rowOf(TX, 'LOG_DIR')?.value).toBe('other-logs');
     });
   });
 });

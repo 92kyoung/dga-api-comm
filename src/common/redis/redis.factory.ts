@@ -24,7 +24,7 @@ export async function createRedisClient(
     connectTimeout: options.connectTimeoutMs ?? 3000,
     // 끊긴 소켓 정리 대기(기본 2초)를 줄여 종료·테스트가 지연되지 않게 함
     disconnectTimeout: 500,
-    connectionName: `wallet-${name}`,
+    connectionName: `dga_comm-${name}`,
     retryStrategy: (times) => Math.min(times * 500, 5000),
   });
 

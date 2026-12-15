@@ -11,9 +11,9 @@
 
 | 구분        | 대상                                                              | 결과                                             |
 | ----------- | ----------------------------------------------------------------- | ------------------------------------------------ |
-| 기록 금지   | Private Key, Seed, Mnemonic, MPC Key Share                        | `********`                                     |
-| 기록 금지   | API Key, `x-api-key`, Authorization, Access/Refresh Token, Cookie | `********`                                     |
-| 기록 금지   | DB/Redis 비밀번호, Secret, 접속 URL 의 비밀번호                   | `********`                                     |
+| 기록 금지   | Private Key, Seed, Mnemonic, MPC Key Share                        | `********`                                       |
+| 기록 금지   | API Key, `x-api-key`, Authorization, Access/Refresh Token, Cookie | `********`                                       |
+| 기록 금지   | DB/Redis 비밀번호, Secret, 접속 URL 의 비밀번호                   | `********`                                       |
 | 기록 금지   | 요청/응답 Body 원문                                               | 기록하지 않음. 필요한 업무 필드만 `data` 에 기록 |
 | 부분 마스킹 | Signature, Raw/Signed Transaction, Public Key, Digest             | 앞 10자 + 전체 길이                              |
 | 그대로 기록 | EOA, Chain ID, Key ID, Tx Hash, Signer Type                       | 공개 정보 / 식별자                               |
@@ -43,14 +43,14 @@
 
 `message`, `error.message`, `error.stack`, 그리고 `data` 안의 모든 문자열 값에는 패턴 기반 마스킹이 적용됩니다. 예외 메시지나 외부 응답 문자열에 섞여 들어온 민감정보를 잡기 위한 것입니다.
 
-| 패턴                     | 예                                  | 결과                                 |
-| ------------------------ | ----------------------------------- | ------------------------------------ |
-| 접속 URL 비밀번호        | `postgres://user:pass@db:5432/app`  | `postgres://user:********@db:5432/app` |
-| `Bearer` / `Basic` 토큰  | `Authorization: Bearer abc.def`     | `Authorization: ******** ********`   |
-| 민감 필드명 `=` / `:` 값 | `privateKey=0xabc`                  | `privateKey=********`                |
-| JSON 형태                | `{"mnemonic":"a b c"}`              | `{"mnemonic":"********"}`            |
-| 이스케이프된 JSON        | `{\"x-api-key\":\"k\"}`             | `{\"x-api-key\":\"********\"}`       |
-| 128자 이상 hex           | 서명, 공개키, Raw Tx 원문       | `0xaaaaaaaa...(len=132)`               |
+| 패턴                     | 예                                 | 결과                                   |
+| ------------------------ | ---------------------------------- | -------------------------------------- |
+| 접속 URL 비밀번호        | `postgres://user:pass@db:5432/app` | `postgres://user:********@db:5432/app` |
+| `Bearer` / `Basic` 토큰  | `Authorization: Bearer abc.def`    | `Authorization: ******** ********`     |
+| 민감 필드명 `=` / `:` 값 | `privateKey=0xabc`                 | `privateKey=********`                  |
+| JSON 형태                | `{"mnemonic":"a b c"}`             | `{"mnemonic":"********"}`              |
+| 이스케이프된 JSON        | `{\"x-api-key\":\"k\"}`            | `{\"x-api-key\":\"********\"}`         |
+| 128자 이상 hex           | 서명, 공개키, Raw Tx 원문          | `0xaaaaaaaa...(len=132)`               |
 
 ### 한계
 
@@ -60,17 +60,17 @@
 
 ## 특수 값 처리
 
-| 값                                  | 결과                                                                                      |
-| ----------------------------------- | ----------------------------------------------------------------------------------------- |
+| 값                                  | 결과                                                                                                                                     |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `Error` (`data` 안에 넣은 경우)     | `{ name, message(문자열 마스킹), code?, cause? }` — stack 은 기록하지 않음 (예외는 `error()` 의 두 번째 인자로 넘겨 `error` 필드로 기록) |
-| `bigint`                            | 문자열 (`10n ** 18n` → `"1000000000000000000"`)                                           |
-| `Buffer` / TypedArray               | `[Binary len=N]` (내용은 기록하지 않음)                                                   |
-| `Date`                              | ISO 문자열                                                                                |
-| `Map` / `Set`                       | 객체 / 배열                                                                               |
-| `toJSON()` 보유 객체 (BigNumber 등) | `toJSON()` 결과 기준으로 처리                                                             |
-| 순환 참조                           | `[Circular]`                                                                              |
-| 깊이 10 초과                        | `[MaxDepth]`                                                                              |
-| 함수, Symbol                        | 제거                                                                                      |
+| `bigint`                            | 문자열 (`10n ** 18n` → `"1000000000000000000"`)                                                                                          |
+| `Buffer` / TypedArray               | `[Binary len=N]` (내용은 기록하지 않음)                                                                                                  |
+| `Date`                              | ISO 문자열                                                                                                                               |
+| `Map` / `Set`                       | 객체 / 배열                                                                                                                              |
+| `toJSON()` 보유 객체 (BigNumber 등) | `toJSON()` 결과 기준으로 처리                                                                                                            |
+| 순환 참조                           | `[Circular]`                                                                                                                             |
+| 깊이 10 초과                        | `[MaxDepth]`                                                                                                                             |
+| 함수, Symbol                        | 제거                                                                                                                                     |
 
 ## 정책 변경
 
@@ -83,12 +83,12 @@
 setupLogger({
   policy: {
     masking: {
-      redactKeywords: { add: ['accountNo'] },    // 기록 금지 추가 (필드명·문자열 패턴 모두 적용)
-      partialToRedact: ['signature'],            // 부분 마스킹 → 기록 금지로 강화
-      partialKeywords: { remove: ['digest'] },   // 부분 마스킹 제외
+      redactKeywords: { add: ['accountNo'] }, // 기록 금지 추가 (필드명·문자열 패턴 모두 적용)
+      partialToRedact: ['signature'], // 부분 마스킹 → 기록 금지로 강화
+      partialKeywords: { remove: ['digest'] }, // 부분 마스킹 제외
     },
     http: { excludeFields: ['remote_ip', 'query'], excludePaths: ['/metrics'] }, // 기본은 전부 기록
-    error: { excludeFields: ['stack'] },                     // stack 미기록 (기본은 전부 기록)
+    error: { excludeFields: ['stack'] }, // stack 미기록 (기본은 전부 기록)
     retention: { applicationDays: 90 },
   },
 });

@@ -25,13 +25,13 @@ KMS Service ── 같은 traceId 로 로그
 
 `main.ts` 첫 줄에서 `import './common/logger/otel-trace'` 로 OTel 을 시작합니다. (http/express 모듈보다 먼저 로드돼야 계측이 걸립니다)
 
-| 항목     | 내용                                                                                                                                         |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| 계측     | `http`, `express`                                                                                                                            |
-| 전파     | W3C Trace Context (`traceparent`) — NodeSDK 기본값                                                                                           |
+| 항목     | 내용                                                                                                                            |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 계측     | `http`, `express`                                                                                                               |
+| 전파     | W3C Trace Context (`traceparent`) — NodeSDK 기본값                                                                              |
 | 전송     | OTLP gRPC. app_configs `OTEL_TRACES_EXPORTER=otlp` 일 때 `OTEL_EXPORTER_OTLP_ENDPOINT` 로 전송 (기본 꺼짐). 재로딩 시 즉시 반영 |
-| 제외     | 헬스체크(`/health`, `/<prefix>/health`) 수신 요청 (Span 을 만들지 않으므로 이 요청의 로그에는 trace_id 가 없음)                              |
-| 서비스명 | `package.json` 의 `name` (로그의 `service` 필드와 동일)                                                                                      |
+| 제외     | 헬스체크(`/health`, `/<prefix>/health`) 수신 요청 (Span 을 만들지 않으므로 이 요청의 로그에는 trace_id 가 없음)                 |
+| 서비스명 | `package.json` 의 `name` (로그의 `service` 필드와 동일)                                                                         |
 
 Collector 가 없는 환경에서도 동작합니다. 전송을 꺼 두면(`none`, 기본값) 전송만 하지 않고, trace_id 생성·전파·로그 기록은 그대로 됩니다.
 

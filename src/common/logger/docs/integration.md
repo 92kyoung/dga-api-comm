@@ -22,29 +22,15 @@ src/common/utils/     (서비스 이름 조회)
 
 ## 2. 의존성 추가
 
-`nest-winston`, `@nestjs/axios` 는 대상 서비스의 NestJS 버전(`@nestjs/common`)에 맞춰 설치합니다.
-
-| NestJS | `nest-winston` | `@nestjs/axios` |
-| ------ | -------------- | --------------- |
-| 11.x   | `^1.10`        | `^4`            |
-| 12.x   | `^2`           | `^12`           |
-
 ```bash
-# NestJS 11
-pnpm add nest-winston@^1.10 @nestjs/axios@^4
-# NestJS 12
-pnpm add nest-winston@^2 @nestjs/axios@^12
-
-# 공통
-pnpm add winston winston-daily-rotate-file axios \
-  @opentelemetry/api@~1.10 @opentelemetry/sdk-node \
+pnpm add nest-winston @nestjs/axios winston winston-daily-rotate-file axios \
+  @opentelemetry/api @opentelemetry/sdk-node \
   @opentelemetry/sdk-trace @opentelemetry/sdk-metrics @opentelemetry/sdk-logs \
   @opentelemetry/exporter-trace-otlp-grpc @opentelemetry/exporter-metrics-otlp-grpc @opentelemetry/exporter-logs-otlp-grpc \
   @opentelemetry/instrumentation-http @opentelemetry/instrumentation-express
 ```
 
-- 이 모듈이 사용하는 API(`utilities.format.nestLike`, `HttpModule`, `HttpService`)는 두 버전 조합 모두 동일하므로 코드 수정은 필요 없습니다.
-- `@opentelemetry/api` 는 `sdk-node` 의 peer 범위에 맞춰야 합니다. 설치 후 `pnpm peers check` 로 확인하세요.
+- `nest-winston`, `@nestjs/axios` 는 대상 서비스의 NestJS 메이저 버전과 호환되는 버전으로, `@opentelemetry/api` 는 `sdk-node` 의 peer 범위에 맞춰 설치합니다. 설치 후 `pnpm peers check` 로 확인하세요.
 - `@opentelemetry/sdk-trace-base` 는 deprecated 입니다. 기존에 설치돼 있으면 제거하고 `@opentelemetry/sdk-trace` 를 사용합니다.
 - pnpm 12 에서 `protobufjs` 빌드 스크립트 승인 요청이 나오면 `pnpm-workspace.yaml` 의 `allowBuilds` 에 `protobufjs: false` 를 추가합니다. (버전 확인용 스크립트라 실행하지 않아도 됩니다)
 
@@ -102,13 +88,13 @@ export class AppModule {}
 
 ### 기존 설정과 충돌하는 항목
 
-| 기존 설정                                                        | 조치                                                                                                                |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `WinstonModule.forRoot(...)` / `WinstonModule.createLogger(...)` | 제거                                                                                                                |
-| `app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER))`           | 제거 (`NestLoggerAdapter` 사용)                                                                                     |
-| 자체 전역 예외 필터 (`APP_FILTER` / `useGlobalFilters`)          | 제거. `HttpExceptionFilter` 가 로그와 공통 에러 응답을 함께 처리 (전역 필터가 둘이면 어느 쪽이 응답할지 불명확해짐) |
-| 서비스별 `HttpModule.register(...)`                              | 유지 가능. OTel 이 `http` 모듈 단에서 `traceparent` 를 붙이므로 별도 조치 불필요 ([tracing.md](./tracing.md#송신))  |
-| 로그·OTel 관련 환경변수 (`LOG_LEVEL`, `LOG_DIR`, `OTEL_*`)       | app_configs 로 이전 (→ [5. 설정](#5-설정) 의 환경변수 표)                                                            |
+| 기존 설정                                                                                   | 조치                                                                                                                                     |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `WinstonModule.forRoot(...)` / `WinstonModule.createLogger(...)`                            | 제거                                                                                                                                     |
+| `app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER))`                                      | 제거 (`NestLoggerAdapter` 사용)                                                                                                          |
+| 자체 전역 예외 필터 (`APP_FILTER` / `useGlobalFilters`)                                     | 제거. `HttpExceptionFilter` 가 로그와 공통 에러 응답을 함께 처리 (전역 필터가 둘이면 어느 쪽이 응답할지 불명확해짐)                      |
+| 서비스별 `HttpModule.register(...)`                                                         | 유지 가능. OTel 이 `http` 모듈 단에서 `traceparent` 를 붙이므로 별도 조치 불필요 ([tracing.md](./tracing.md#송신))                       |
+| 로그·OTel 관련 환경변수 (`LOG_LEVEL`, `LOG_DIR`, `OTEL_*`)                                  | app_configs 로 이전 (→ [5. 설정](#5-설정) 의 환경변수 표)                                                                                |
 | OTel 에이전트 (`NODE_OPTIONS=--require @opentelemetry/auto-instrumentations-node/register`) | 제거. `otel-trace.ts` 와 함께 쓰면 OTel SDK 가 두 번 시작되어 app_configs 설정이 적용되지 않음 (Dockerfile 의 에이전트 설치 단계도 제거) |
 
 ### 에러 응답 형식
@@ -150,16 +136,15 @@ export class AppModule {}
 
 **app_configs**
 
-| 키                   | 기본값 | 설명                                                                                                                                                        | 반영           |
-| -------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| `LOG_LEVEL`          | `info` | winston 레벨 입력 가능. `http` → `info`, `verbose`·`silly` → `debug` 로 변환                                                                                | 재로딩 시 즉시 |
-| `LOG_DIR`            | `logs` | 파일 로그 경로 (작업 디렉터리 기준). 컨테이너에서는 `/app/logs`                                                                                             | 재기동         |
+| 키                            | 기본값 | 설명                                                                                                                                                                                                                         | 반영           |
+| ----------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `LOG_LEVEL`                   | `info` | winston 레벨 입력 가능. `http` → `info`, `verbose`·`silly` → `debug` 로 변환                                                                                                                                                 | 재로딩 시 즉시 |
+| `LOG_DIR`                     | `logs` | 파일 로그 경로 (작업 디렉터리 기준). 컨테이너에서는 `/app/logs`                                                                                                                                                              | 재기동         |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | (없음) | OTel Collector 주소 (OTLP **gRPC**, 예: `http://otel-collector:4317`). traces·metrics·logs 를 이 주소 하나로 보냄. 비어 있으면 OTel 기본값 (컨테이너 환경변수 `OTEL_EXPORTER_OTLP_ENDPOINT`, 없으면 `http://localhost:4317`) | 재로딩 시 즉시 |
-| `OTEL_TRACES_EXPORTER`        | `none` | Span 전송 여부 (`otlp` \| `none`)                                                                                     | 재로딩 시 즉시 |
-| `OTEL_METRICS_EXPORTER`       | `none` | 메트릭 전송 여부 (`otlp` \| `none`). http 계측의 요청 수·처리 시간                                                     | 재로딩 시 즉시 |
-| `OTEL_LOGS_EXPORTER`          | `none` | 로그 전송 여부 (`otlp` \| `none`). 파일 로그와 같은 내용(마스킹 적용)을 OTLP 로 전송                                   | 재로딩 시 즉시 |
+| `OTEL_TRACES_EXPORTER`        | `none` | Span 전송 여부 (`otlp` \| `none`)                                                                                                                                                                                            | 재로딩 시 즉시 |
+| `OTEL_METRICS_EXPORTER`       | `none` | 메트릭 전송 여부 (`otlp` \| `none`). http 계측의 요청 수·처리 시간                                                                                                                                                           | 재로딩 시 즉시 |
+| `OTEL_LOGS_EXPORTER`          | `none` | 로그 전송 여부 (`otlp` \| `none`). 파일 로그와 같은 내용(마스킹 적용)을 OTLP 로 전송                                                                                                                                         | 재로딩 시 즉시 |
 
-- 위 키는 app_configs 에 넣습니다. 같은 이름의 환경변수 `OTEL_TRACES_EXPORTER` 등을 넣어도 app_configs 값이 적용됩니다.
 - 전송을 꺼도 trace_id 생성·전파와 파일 로그는 그대로 동작합니다. 기동·재로딩 로그 `OpenTelemetry config changed` 로 현재 주소와 신호별 전송 여부를 확인합니다.
 - 프로토콜은 OTLP gRPC 로 고정입니다. Collector 에 gRPC 수신(기본 4317)이 열려 있어야 합니다.
 
@@ -167,12 +152,12 @@ export class AppModule {}
 
 OTel SDK 는 app_configs 보다 먼저 시작하므로, 아래 값은 `.env` 가 아니라 **컨테이너 환경변수**(Docker `-e`, k8s `env`)로 넣어야 하고, 바꾸면 재기동해야 합니다.
 
-| 환경변수                                                                                                            | 적용 여부                                                                                          |
-| ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`                                                                                       | app_configs 의 같은 키가 **비어 있을 때만** 적용 (OTel 기본 동작)                                  |
-| `OTEL_RESOURCE_ATTRIBUTES`                                                                                          | 적용. OTel 로 보내는 모든 데이터에 공통 속성을 붙임 (예: `deployment.environment=production`). 파일 로그에는 붙지 않음 |
-| `OTEL_LOG_LEVEL`                                                                                                    | 적용. OTel SDK 내부 로그(전송 실패 등)를 **콘솔에 직접** 출력. 없으면 출력하지 않음 (기본). 문제 조사 시에만 잠깐 사용 |
-| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`, `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_SERVICE_NAME`, `OTEL_NODE_DISABLED_INSTRUMENTATIONS` | 무시. app_configs 값과 코드(gRPC, http·express 계측, `package.json` 의 `name`)가 우선 |
+| 환경변수                                                                                                                                                         | 적용 여부                                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                                                                                                                                    | app_configs 의 같은 키가 **비어 있을 때만** 적용 (OTel 기본 동작)                                                      |
+| `OTEL_RESOURCE_ATTRIBUTES`                                                                                                                                       | 적용. OTel 로 보내는 모든 데이터에 공통 속성을 붙임 (예: `deployment.environment=production`). 파일 로그에는 붙지 않음 |
+| `OTEL_LOG_LEVEL`                                                                                                                                                 | 적용. OTel SDK 내부 로그(전송 실패 등)를 **콘솔에 직접** 출력. 없으면 출력하지 않음 (기본). 문제 조사 시에만 잠깐 사용 |
+| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`, `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_SERVICE_NAME`, `OTEL_NODE_DISABLED_INSTRUMENTATIONS` | 무시. app_configs 값과 코드(gRPC, http·express 계측, `package.json` 의 `name`)가 우선                                  |
 
 서비스 이름(`service` 필드, OTel serviceName)은 `package.json` 의 `name` 을 사용합니다. 서비스별로 올바른 이름인지 확인하세요.
 
